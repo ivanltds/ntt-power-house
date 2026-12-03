@@ -16,6 +16,7 @@ export const TIPOS_DOCUMENTAIS = {
   email: 'E-mail',
   documento_tecnico: 'Documento técnico',
   ficha_cadastro: 'Ficha do projeto (cadastro)',
+  registro_mana: 'Registro do Maná',
   outro: 'Outro',
 };
 

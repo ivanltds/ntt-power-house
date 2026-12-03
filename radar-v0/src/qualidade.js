@@ -13,7 +13,7 @@ import { ROTEIRO, roteiroDe, versaoArquivada, VERSOES_ARQUIVADAS } from './rotei
 // A situação do cenário é o resultado mais recente registrado nele; sem resultado, fica pendente.
 export const REGRA_METRICA = 'Cada cenário conta uma vez por versão: vale o resultado mais recente registrado nele (um reteste substitui o anterior). Sem resultado, o cenário está pendente. Os analistas dividem as áreas entre si; não se espera que cada um execute todos os cenários.';
 const maisRecente = (porAnalista = {}) => Object.entries(porAnalista).map(([nome, v]) => ({ ...v, analista: nome })).sort((a, b) => b.em.localeCompare(a.em))[0] ?? null;
-export const AREAS = { conversas: 'Conversas', projetos: 'Projetos', upload: 'Envio de arquivos', insights: 'Insights', outro: 'Outro' };
+export const AREAS = { conversas: 'Conversas', projetos: 'Projetos', upload: 'Envio de arquivos', insights: 'Insights', base: 'Base do Maná', outro: 'Outro' };
 export const TIPOS = { problema: 'Problema', sugestao: 'Sugestão', duvida: 'Dúvida' };
 export const STATUS = {
   aberto: 'Aberto', em_correcao: 'Em correção', corrigido: 'Corrigido, aguardando reteste', nao_priorizado: 'Não priorizado no MVP', validado: 'Validado', nao_procede: 'Não procede',
@@ -40,12 +40,42 @@ const anexo = (a) => {
 export { ROTEIRO, roteiroDe, versaoArquivada, VERSOES_ARQUIVADAS };
 
 const RESULTADO_KEYS = Object.keys(RESULTADOS);
+const numVersao = (v) => String(v ?? '').replace(/^V/, '').split('.').map((x) => Number(x) || 0);
+// true se a versão a é anterior à b (V0.0.3 < V0.0.4 < V0.0.10).
+export function versaoAnterior(a, b) {
+  const x = numVersao(a); const y = numVersao(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  return false;
+}
+// Um ticket aberto por falha num cenário que ainda existe no roteiro é validado por esse cenário, não por outro.
+const roteiroTem = (versao, id) => (roteiroDe(versao) ?? []).some((c) => c.id === id);
 
 export class QualityStore {
   constructor(file) {
     this.file = file;
     this.data = { seq: 0, tickets: [], execucoes: {} };
     if (fs.existsSync(file)) this.data = { ...this.data, ...JSON.parse(fs.readFileSync(file, 'utf8')) };
+    if (this.reabrirValidadosPorEngano()) this.save();
+  }
+
+  // Correção da V0.0.4: a numeração dos tickets recomeçou e o roteiro ainda listava códigos de versões antigas,
+  // então um cenário que passou validava um ticket de outro cenário com o mesmo código. Volta esses tickets
+  // ao status anterior, com nota no histórico. Só mexe em validação automática feita por cenário diferente.
+  reabrirValidadosPorEngano() {
+    let n = 0;
+    for (const t of this.data.tickets ?? []) {
+      if (t.excluido || t.status !== 'validado' || !t.cenario) continue;
+      const ult = t.historico?.at(-1);
+      const m = ult?.para === 'validado' && /^Validado automaticamente: o cenário (\S+) passou/.exec(ult.texto ?? '');
+      // Só a validação feita na mesma versão do ticket por um cenário diferente é engano (o reteste da versão seguinte vale).
+      if (!m || m[1] === t.cenario || ult.versao !== t.versao) continue;
+      const em = new Date().toISOString();
+      t.historico.push({ em, autor: 'Radar', de: 'validado', para: ult.de, texto: `Reaberto: a validação automática veio do cenário ${m[1]}, que não tem relação com este ticket (códigos repetidos entre versões). Precisa de reteste no cenário ${t.cenario}.`, versao: ult.versao });
+      t.status = ult.de;
+      t.atualizadoEm = em;
+      n += 1;
+    }
+    return n;
   }
 
   save() {
@@ -209,7 +239,11 @@ export class QualityStore {
   }
 
   validarPorCenario(c, { versao, autor }) {
-    const ligados = this.data.tickets.filter((t) => !t.excluido && STATUS_ABERTOS.includes(t.status) && (t.cenario === c.id || (c.tickets ?? []).includes(t.codigo)));
+    // Os códigos listados no cenário são de tickets de versões anteriores (o que o cenário retesta). Um ticket
+    // aberto nesta mesma versão só é validado pelo próprio cenário: os códigos se repetem quando a base de
+    // tickets recomeça.
+    const ligados = this.data.tickets.filter((t) => !t.excluido && STATUS_ABERTOS.includes(t.status)
+      && (t.cenario === c.id || ((c.tickets ?? []).includes(t.codigo) && versaoAnterior(t.versao, versao) && (!t.cenario || t.cenario === c.id || !roteiroTem(versao, t.cenario)))));
     const em = new Date().toISOString();
     for (const t of ligados) {
       t.historico.push({ em, autor, de: t.status, para: 'validado', texto: `Validado automaticamente: o cenário ${c.id} passou (OK) no roteiro da ${versao}.`, versao });
@@ -260,7 +294,7 @@ export class QualityStore {
       for (const c of porCenario.filter(filtro)) out[c.situacao] += 1;
       return out;
     };
-    const porArea = Object.fromEntries(['conversas', 'projetos', 'upload', 'insights'].filter((a) => roteiro.some((c) => c.area === a)).map((a) => [a, conta((c) => c.area === a)]));
+    const porArea = Object.fromEntries(['base', 'conversas', 'projetos', 'upload', 'insights'].filter((a) => roteiro.some((c) => c.area === a)).map((a) => [a, conta((c) => c.area === a)]));
     const porPrioridade = { alta: conta((c) => c.prioridade === 'alta'), media: conta((c) => c.prioridade !== 'alta') };
     // Por analista: o que cada um registrou (contribuição), sem meta de "todos os cenários".
     const porAnalista = analistas.map((nome) => {

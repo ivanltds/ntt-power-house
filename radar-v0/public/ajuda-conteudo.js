@@ -104,9 +104,9 @@ export const GUIA = [
     <h4>Quando não há nada na base</h4>
     <p>O Radar diz <i>"Não encontrei nada relevante na base"</i> e oferece até 3 <b>buscas próximas</b> como botões, que sempre trazem resultado para o seu perfil. Também aparecem "Explorar projetos" e, se houver, "Perguntar sem o foco em …" e "Nova conversa, sem o contexto anterior". Se você pediu um projeto pelo código e ele não existe ou o seu perfil não pode vê-lo, o Radar só diz que não o encontrou entre os que você pode ver (não revela se ele existe).</p>
     <h4>Conversa com memória</h4>
-    <p>O Radar guarda as últimas <b>8 perguntas</b> da conversa como memória (aparece "lembrando N perguntas"); para interpretar a pergunta nova, a IA lê as 6 mais recentes. Por isso dá para continuar:</p>
+    <p>O Radar guarda as últimas <b>8 perguntas</b> da conversa como memória (aparece uma marca roxa com o número de perguntas lembradas, na caixa de pergunta); para interpretar a pergunta nova, a IA lê as 6 mais recentes. Por isso dá para continuar:</p>
     ${steps(['<i>"Projetos de churn em telecom"</i>', '<i>"E em varejo?"</i> (entende que ainda é churn)', '<i>"Detalhe o segundo"</i> (abre o 2º resultado da resposta anterior)'])}
-    ${tip(`Mudou de assunto? Clique no ✕ de "lembrando N perguntas" ou em ${ui('Nova conversa')}. Assim as perguntas antigas não influenciam a nova busca.`)}
+    ${tip(`Mudou de assunto? Clique no ✕ da marca de memória (a roxa, com o número) ou em ${ui('Nova conversa')}. Assim as perguntas antigas não influenciam a nova busca.`)}
     <h4>Avaliar</h4>
     <p>Cada cartão de projeto tem 👍 e 👎 no topo. 👍 conta como referência útil. 👎 pergunta o motivo (Não é parecido, Informação errada, Desatualizado, Outro). Essas avaliações alimentam as <b>Métricas do piloto</b>.</p>
     ${tip('A IA nunca inventa: ela só pode citar o que está nos documentos que você tem permissão de ver. Se não houver evidência, a resposta diz isso.', 'warn')}`],
@@ -343,8 +343,8 @@ export const GUIA = [
     ${steps([
       `Em ${ui('Insights')} › ${ui('Visões')}, escolha uma pergunta. A sugerida para o seu perfil vem primeiro, com a marca "sugerido para você" (consultor: <b>Pré-venda</b>; gestor: <b>Negócio</b>). Cada cartão já mostra o número principal. O Radar lembra a última visão aberta.`,
       '<b>Em resumo</b> traz as manchetes em cartões: uma etiqueta de tom (<b>Ponto forte</b>, <b>Atenção</b> ou <b>Para saber</b>, sempre com ícone), um número grande, o que ele significa, um gráfico pequeno e a frase completa. Passe o mouse nas barras para ver os números.',
-      '<b>Ver os números</b> leva ao gráfico detalhado daquela manchete, em <b>Os números por trás</b>. Cada gráfico diz quantos itens entram na conta ("com base em N").',
-      'Recorte por <b>Segmento</b>, <b>Prática</b> e <b>Desde</b> (Negócio, Técnica e Pipeline) e use <b>Copiar resumo</b> para levar as manchetes para um e-mail ou para o Teams. Pré-venda compara cada oportunidade com a base inteira, e Curadoria olha a base inteira, inclusive os testes.',
+      '<b>Ver os números</b> abre o detalhe da manchete: o número em destaque, um gráfico grande e o gráfico detalhado da visão, com atalhos para os projetos e para o gráfico na página. Cada gráfico diz quantos itens entram na conta ("com base em N").',
+      'Recorte por <b>Segmento</b>, <b>Prática</b> e <b>Desde</b> (Negócio, Técnica e Pipeline) e use <b>Exportar</b>: <b>PDF</b> (a visão inteira com os gráficos, pela janela de impressão, em "Salvar como PDF") ou <b>Copiar resumo</b> (as manchetes em texto, para um e-mail ou o Teams). Pré-venda compara cada oportunidade com a base inteira, e Curadoria olha a base inteira, inclusive os testes.',
       '<b>Ver projetos</b> num gráfico abre <span class="ui">Projetos</span> já filtrado com os projetos daquele número.',
     ])}
     ${table(['Visão', 'O que você encontra'], [
@@ -369,13 +369,12 @@ export const GUIA = [
       ['Por que não ajudou', 'Motivos dos 👎.'],
       ['O que pedem ao chat', 'Perguntas por tipo de pedido (parecidos, listagem, conversa, dúvida de uso, arquivo…) e quantas ficaram sem resposta.'],
     ])}
-    <h4>Ano fiscal, Ganhamos × perdemos e sinais do setor (V0.0.3)</h4>
+    <h4>Ano fiscal e Ganhamos × perdemos (V0.0.3)</h4>
     ${table(['O quê', 'Como funciona'], [
       ['Ano fiscal', 'Os anos dos Insights seguem o ano fiscal da NTT DATA, de abril a março: o FY26 vai de abril de 2026 a março de 2027. O filtro "Ano fiscal" mostra um FY por vez (o atual vem marcado como "atual").'],
       ['Taxa de ganho', 'ganhas ÷ (ganhas + perdidas). Em aberto e canceladas ficam fora da conta. O "como calculamos" de cada cartão explica o método.'],
       ['Ganhamos × perdemos', 'Na visão Negócio: o que as ganhas e as perdidas têm em comum (tecnologias, serviços, prazo e, para o gestor, valor), os motivos de perda sugeridos a partir das lições (preço, escopo, concorrente, relacionamento, prazo, capacidade técnica, desistência) e as perdidas que viraram aprendizado, com quem conduziu. Os motivos são sugestão: confira.'],
       ['Por que perdemos (chat)', 'Pergunte "por que perdemos propostas de fraude?" ou "o que aprendemos com as propostas perdidas?". O Radar olha só as propostas perdidas parecidas com o tema (ou todas, sem tema), agrupa os motivos, mostra a lição de cada uma e quem conduziu. O motivo vem "registrado na ata" quando a análise de perda diz qual foi; senão é "sugerido pelo Radar" a partir do resultado e do e-mail do cliente. Perdida sem ata nem e-mail aparece como "sem motivo claro".'],
-      ['Sinais do setor', 'Na visão Negócio: notícias das fontes curadas, coletadas uma vez por dia, com o porquê da relevância (cliente da carteira, tecnologia que já entregamos ou só o setor) e o botão "O que já fizemos sobre isso?". O Radar guarda só título, data, link e um trecho; o link original é a referência.'],
     ])}`],
 
   ['permissoes', 'lock', 'Permissões e privacidade', () => `
@@ -407,7 +406,7 @@ export const GUIA = [
       ['A resposta trouxe projetos que não têm nada a ver.', 'Dê 👎 com o motivo. Reformule com mais contexto (segmento, objetivo) ou use o foco.'],
       ['"Não encontrei nada relevante na base."', 'A base não tem esse assunto. Experimente as buscas próximas sugeridas ou envie documentos sobre ele.'],
       ['O Radar disse que não entendeu.', 'Escreva o assunto (cliente, segmento, tecnologia ou problema) ou use um dos exemplos que ele mostrou.'],
-      ['Mudei de assunto e as respostas ficaram estranhas.', 'A memória da conversa ainda está ativa: clique no ✕ de "lembrando N perguntas".'],
+      ['Mudei de assunto e as respostas ficaram estranhas.', 'A memória da conversa ainda está ativa: clique no ✕ da marca de memória (a roxa, com o número, na caixa de pergunta).'],
       ['Anexei um arquivo e quero só entender o que ele é.', 'Escreva "resuma" ou "leia esse arquivo": nada vai para a base sem você pedir.'],
       ['Não acho um projeto em Projetos.', 'Limpe os filtros. Se for confidencial, o perfil consultor não o vê.'],
       ['Enviei um PDF e não veio texto.', 'Provavelmente é uma imagem escaneada. O V0 não faz OCR: envie a versão em Word ou PDF com texto.'],

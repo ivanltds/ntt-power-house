@@ -189,6 +189,55 @@ git push gitlab radar-gitlab:main
 
 Antes do push, `git ls-tree --name-only HEAD` deve listar só os arquivos do Radar. Arquivos soltos na pasta, como tokens e planilhas, não entram, porque o push só leva o que está nos commits. Mesmo assim, não deixe segredos dentro da pasta do projeto.
 
+## 8. Base real do Maná (planilha do IBISA)
+
+A importação **substitui** a base do ambiente (dados simulados ou importação anterior). O Radar guarda só o banco e o índice
+derivados, em `RADAR_DATA_DIR` (o `/home` do App Service). A planilha **nunca** entra no git, na imagem nem nesta pasta do projeto
+(`.gitignore` e `.dockerignore` bloqueiam `*mana*.xlsx`).
+
+### Antes de importar (obrigatório)
+
+1. **Login corporativo (Entra ID)** no web app: Portal → `web-ph-radar` → *Autenticação* → *Adicionar provedor de identidade* →
+   Microsoft, locatário atual, "Exigir autenticação", "HTTP 302". Em seguida, no aplicativo criado no Entra ID, *Aplicativos empresariais* →
+   *Propriedades* → "Atribuição obrigatória" = Sim, e em *Usuários e grupos* adicione só as pessoas do time Radar.
+2. **Quem pode importar**: em *Configuração* → *Configurações de aplicativo*, crie `RADAR_ADMINS` com os e-mails corporativos
+   (separados por vírgula). Só funciona com o passo 1 ligado: é o login corporativo que informa o e-mail ao Radar.
+3. **IA**: confirme `LLM_PROVIDER=azure` (o Radar recusa o DeepSeek com a base real). Peça ao dono da assinatura para confirmar
+   se `openai-ph` tem isenção do monitoramento de abuso (sem ela, a Microsoft retém prompts por até 30 dias para revisão de abuso).
+4. **Sem ImgBB**: com a base real, o Radar desliga sozinho o envio de imagens dos tickets. Pode apagar `IMGBB_API_KEY`.
+5. **Memória**: a base de ~20 mil propostas ocupa ~550 MB e a importação chega a ~800 MB. O plano F1 (1 GB) fica no limite;
+   o B1 (1,75 GB) é o recomendado.
+
+### Importar
+
+No Radar, perfil **Gestor** → menu ⋮ → **Importar base do Maná** → escolha `radar_mvp_mana.xlsx` → *Importar e substituir*
+(leva cerca de 1 minuto). O resumo mostra linhas lidas, propostas por status, linhas ignoradas e quantos dados foram mascarados.
+Quando o IBISA atualizar o arquivo, repita: documentos enviados por usuários às propostas que continuam na planilha são mantidos.
+
+Depois, **apague a cópia local** da planilha (Downloads etc.). A fonte é sempre a pasta do SharePoint.
+
+### Segmento por conta
+
+O Maná não tem segmento. O Radar deduz um por conta (`account_id`) somando as pistas de todas as propostas da conta:
+palavras da razão social, área NTT de indústria (BANKING, INSURANCE…), códigos de oferta e descrição. A taxonomia está em
+`src/taxonomia-mana.js`, montada com o perfil agregado da planilha.
+
+Para corrigir: na mesma janela de importação, abra **Segmento por conta** e use *Baixar contas (.csv)*. Ajuste a coluna
+`segmento` usando os nomes da lista do Radar e envie com *Enviar lista corrigida*. A correção vale a partir da próxima
+importação. O CSV tem nomes de clientes: apague a cópia depois de enviar.
+
+### Fim do MVP: excluir tudo
+
+Portal → `web-ph-radar` → *Ferramentas avançadas* (Kudu) → *Bash*. O `/home` é o mesmo disco que o Radar usa:
+
+```bash
+rm -f /home/radar-dados/radar.db* /home/radar-dados/base.json /home/radar-dados/contas-mana.json /home/radar-dados/segmentos-por-conta.json /home/radar-dados/vectorstore/radar.json*
+```
+
+(Fora da Azure, o mesmo é feito por `node src/mana.js apagar`.)
+
+Reinicie o web app: ele volta aos dados simulados. Apague também cópias da planilha em qualquer máquina e avise o IBISA.
+
 ## Observações
 
 - **Plano gratuito (F1).** O app "dorme" depois de uns 20 minutos sem uso e demora para acordar no primeiro acesso. Não há Always On, então a coleta de sinais da madrugada não roda. Há uma cota diária de processador, e o disco tem 1 GB (os dados ocupam cerca de 40 MB).

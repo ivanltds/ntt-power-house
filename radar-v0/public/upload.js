@@ -35,7 +35,14 @@ async function loadProjects() {
   const r = await view.carregandoProjetos;
   view.projetos = r.itens;
 }
-export async function garantirProjetos() { await loadProjects(); }
+// CR-009: a lista traz só os 100 primeiros (a base do Maná tem milhares). Os projetos que a revisão usa (destino do envio
+// e sugestões) são buscados um a um, para "Atualizar a ficha do projeto" comparar com os dados certos.
+export async function garantirProjetos(ids = []) {
+  if (!view.projetos.length) await loadProjects();
+  const faltam = [...new Set(ids.filter(Boolean))].filter((id) => !view.projetos.some((p) => p.id === id));
+  const achados = await Promise.all(faltam.map((id) => api(`/api/projeto?id=${encodeURIComponent(id)}&userId=${userId()}`).then((d) => d.projeto).catch(() => null)));
+  view.projetos.push(...achados.filter(Boolean));
+}
 
 export const toBase64 = (buf) => {
   const bytes = new Uint8Array(buf);
@@ -172,6 +179,51 @@ async function showJob(id, refreshing) {
   bindReview(job);
 }
 
+// "Outro projeto" (V0.0.4): busca por código, cliente ou título em toda a base, em vez de uma lista com os 100 primeiros
+// (a base do Maná tem milhares de propostas). O projeto escolhido fica no campo escondido "outro".
+function destinoOutro(v) {
+  const marcado = v.projetoAlvo && !v.sugestoes.some((p) => p.projeto_id === v.projetoAlvo);
+  const atual = marcado ? view.projetos.find((p) => p.id === v.projetoAlvo) : null;
+  return `<div class="opt dest-outro"><label class="dest-outro-radio"><input type="radio" name="destino" value="__outro"${marcado ? ' checked' : ''}>${icon('search', { size: 16 })}<span>Outro projeto</span></label>
+    <input type="hidden" name="outro" value="${marcado ? esc(v.projetoAlvo) : ''}">
+    <p class="dest-escolhido${atual ? '' : ' hidden'}">${atual ? `${icon('check', { size: 14 })}<b>${esc(atual.id)}</b> · ${esc(atual.titulo)} <small class="muted">${esc(atual.cliente)}</small>` : ''}</p>
+    <input type="search" class="dest-busca" autocomplete="off" placeholder="Buscar por código, cliente ou título" aria-label="Buscar outro projeto">
+    <ul class="dest-res" role="listbox" aria-label="Projetos encontrados"></ul></div>`;
+}
+
+function bindDestinoOutro(form) {
+  const box = $('.dest-outro', form);
+  if (!box) return;
+  const busca = $('.dest-busca', box);
+  const res = $('.dest-res', box);
+  let timer = null;
+  let ultima = 0;
+  const escolher = (p) => {
+    form.outro.value = p.id;
+    $('input[value=__outro]', box).checked = true;
+    $('input[value=__outro]', box).dispatchEvent(new Event('change'));
+    const e = $('.dest-escolhido', box);
+    e.innerHTML = `${icon('check', { size: 14 })}<b>${esc(p.id)}</b> · ${esc(p.titulo)} <small class="muted">${esc(p.cliente)}</small>`;
+    e.classList.remove('hidden');
+    res.innerHTML = '';
+    busca.value = '';
+  };
+  const buscar = async () => {
+    const q = busca.value.trim();
+    if (q.length < 2) { res.innerHTML = ''; return; }
+    const n = ++ultima;
+    const itens = await api(`/api/foco?userId=${userId()}&q=${encodeURIComponent(q)}`).catch(() => []);
+    if (n !== ultima) return; // só a busca mais recente
+    res.innerHTML = itens.length
+      ? itens.slice(0, 8).map((p, i) => `<li><button type="button" data-i="${i}">${esc(p.titulo)}<small>${esc(p.id)} · ${esc(p.cliente)}${p.status_proposta ? ` · ${esc(p.status_proposta)}` : ''}</small></button></li>`).join('')
+        + (itens.length > 8 ? `<li class="muted small">Mais de 8 projetos: escreva mais do nome ou o código.</li>` : '')
+      : '<li class="muted small">Nenhum projeto com esse texto entre os que você pode ver.</li>';
+    $$('button[data-i]', res).forEach((b) => (b.onclick = () => escolher(itens[Number(b.dataset.i)])));
+  };
+  busca.oninput = () => { clearTimeout(timer); timer = setTimeout(buscar, 250); };
+  busca.onfocus = () => { $('input[value=__outro]', box).checked = true; $('input[value=__outro]', box).dispatchEvent(new Event('change')); };
+}
+
 // Só os campos de baixa confiança ganham destaque; método e trecho ficam no title.
 const low = (f) => f?.valor != null && (f.confianca ?? 0) < LOW;
 const conf = (f) => (low(f) ? `<em class="confira" title="${esc(`Confiança ${Math.round((f.confianca ?? 0) * 100)}% · ${f.metodo}${f.evidencia ? `\n“${f.evidencia}”` : ''}`)}">confira</em>` : '');
@@ -236,8 +288,7 @@ export function reviewForm(job, etapas, opts = {}) {
       <div class="dest${alvo ? ' hidden' : ''}">
         ${v.sugestoes.map((p, i) => `<label class="opt"><input type="radio" name="destino" value="${p.projeto_id}"${(v.projetoAlvo ? v.projetoAlvo === p.projeto_id : v.recomendacao === 'existente' && i === 0) ? ' checked' : ''}>
           <span>${esc(p.titulo)}<small>${esc(p.cliente)} · <b title="${esc(p.motivos.join('; '))}">${Math.round(p.score * 100)}% compatível</b></small></span></label>`).join('')}
-        <label class="opt"><input type="radio" name="destino" value="__outro"${v.projetoAlvo && !v.sugestoes.some((p) => p.projeto_id === v.projetoAlvo) ? ' checked' : ''}>${icon('search', { size: 16 })}
-          <select name="outro">${view.projetos.map((p) => `<option value="${p.id}"${p.id === v.projetoAlvo ? ' selected' : ''}>${esc(p.cliente)} — ${esc(p.titulo)}</option>`).join('')}</select></label>
+        ${destinoOutro(v)}
         ${pode('cadastrarProjeto') ? `<label class="opt"><input type="radio" name="destino" value="__novo"${!v.projetoAlvo && v.recomendacao === 'novo' ? ' checked' : ''}>${icon('plus', { size: 16 })}<span>Criar projeto novo</span></label>` : `<p class="muted small">${icon('info', { size: 14 })} Não achou o projeto? Só o gestor cadastra projetos novos: peça o cadastro e envie o documento depois.</p>`}
         ${pode('cadastrarProjeto') ? `<div id="novo-projeto" class="novo">${projectFields(v.projetoNovo, { prefix: 'np_' })}</div>` : ''}
       </div>`}
@@ -308,6 +359,7 @@ export function bindReview(job, opts = {}) {
   const toggleNovo = () => $('#novo-projeto')?.classList.toggle('hidden', form.destino.value !== '__novo');
   bindClientCombo(form);
   $$('input[name=destino]', form).forEach((r) => (r.onchange = toggleNovo));
+  bindDestinoOutro(form);
   toggleNovo();
   $('#quick-ok')?.addEventListener('click', () => form.requestSubmit());
   $('#dest-trocar')?.addEventListener('click', (e) => { e.target.closest('.dest-fixo').remove(); $('.dest', form).classList.remove('hidden'); });
@@ -335,6 +387,7 @@ export function bindReview(job, opts = {}) {
     const projeto = destino === '__novo'
       ? { modo: 'novo', dados: { ...readProjectFields(form, 'np_'), tecnologias, servicos } }
       : { modo: 'existente', id: destino === '__outro' ? form.outro.value : destino };
+    if (destino === '__outro' && !form.outro.value) { toast('Busque e escolha o projeto em "Outro projeto".', 'error'); return; }
     const send = async (forcar) => {
       try {
         const atualizarCampos = $$('#atualizar-ficha input:checked', form).map((x) => x.value);

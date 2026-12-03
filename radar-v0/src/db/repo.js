@@ -17,7 +17,7 @@ try {
 
 const SCHEMA = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'schema.sql'), 'utf8');
 const CONF_RANK = { publica: 0, interna: 1, confidencial: 2 };
-export const STATUS_PROPOSTA = ['Em elaboração', 'Enviada', 'Em negociação', 'Vendida', 'Em execução', 'Entregue', 'Perdida', 'Cancelada'];
+export const STATUS_PROPOSTA = ['Em elaboração', 'Enviada', 'Em negociação', 'Vendida', 'Em execução', 'Entregue', 'Perdida', 'Cancelada', 'No Bid'];
 export const STATUS_GANHO = ['Vendida', 'Em execução', 'Entregue'];
 export const STATUS_ANDAMENTO = ['Em elaboração', 'Enviada', 'Em negociação'];
 // R19-11: corte de valor a partir do qual a proposta passa pela revisão de qualidade (a confirmar por tipologia).
@@ -144,6 +144,7 @@ export class Repo {
   }
 
   run(sql, params = {}) {
+    this.cacheFacetas?.clear(); // qualquer gravação invalida os totais e facetas guardados da busca de projetos
     return this.exec('run', sql, params);
   }
 
@@ -210,6 +211,14 @@ export class Repo {
 
   // Projetos para o seletor de foco do chat: os em andamento primeiro, depois os mais recentes.
   // q filtra por código, cliente ou título, sem diferenciar acentos e maiúsculas.
+  // Só o necessário para achar um projeto pelo nome (V0.0.4: a consulta completa custa ~0,4 s com 20 mil propostas).
+  titulosVisiveis(user) {
+    const params = {};
+    const confIn = user.confidencialidades.map((c, i) => { params[`$c${i}`] = c; return `$c${i}`; }).join(', ');
+    return this.all(`SELECT p.id, p.titulo, p.status_proposta, c.nome AS cliente FROM projeto p JOIN cliente c ON c.id = p.cliente_id
+      WHERE p.confidencialidade IN (${confIn})`, params);
+  }
+
   focusOptions(user, q = '', limite = 30) {
     const termos = normalize(q).split(' ').filter(Boolean);
     const params = {};
@@ -252,7 +261,7 @@ export class Repo {
     const id = p.id ?? this.nextProjectId();
     const ts = now();
     // Só cadastros feitos por alguém entram no registro; a carga da base piloto não.
-    const log = origem === 'seed' ? undefined : usuarioId;
+    const log = origem === 'seed' || origem === 'mana' ? undefined : usuarioId;
     this.run(`INSERT INTO projeto (id, cliente_id, titulo, segmento_id, area, dono, status_proposta, confidencialidade, prazo_meses, valor, margem,
         data_referencia, descricao, objetivo, link_sharepoint, origem, criado_por, criado_em, atualizado_em)
       VALUES ($id, $cliente, $titulo, $seg, $area, $dono, $status, $conf, $prazo, $valor, $margem, $data, $descricao, $objetivo, $link, $origem, $por, $em, $em)`, {
@@ -516,7 +525,8 @@ Notas do revisor: ${r.observacoes}` : r.texto,
   // ---------- Consultas combinadas (UC08) ----------
   // Filtros: q (texto), segmentos, tecnologias + modoTecnologias ('todas'|'qualquer'), servicos, status,
   // tiposDocumento, cliente, prazoMin/Max, valorMin/Max (só com permissão), dataDe/Ate, entidade {tipo, valor}.
-  searchProjects(f, user, { ordenar = 'relevancia', pagina = 1, tamanho = 20 } = {}) {
+  // todos: devolve todas as linhas numa consulta só, sem facetas (chat: listar, contar; ~20 mil projetos na base do Maná).
+  searchProjects(f, user, { ordenar = 'relevancia', pagina = 1, tamanho = 20, todos = false } = {}) {
     const t0 = performance.now();
     const params = {};
     let n = 0;
@@ -589,10 +599,39 @@ Notas do revisor: ${r.observacoes}` : r.texto,
       titulo: 'p.titulo COLLATE NOCASE',
       documentos: 'documentos DESC',
     };
+    const fmt = ({ tecs, srvs, tipos_doc, ...r }) => {
+      const out = { ...r, tecnologias: split(tecs), servicos: split(srvs), tiposDocumento: tipos_doc ? tipos_doc.split(',') : [], faixaValor: faixaValor(r.valor) };
+      if (!user.verValores) { delete out.valor; delete out.margem; }
+      return out;
+    };
+    if (todos) {
+      // Agregados calculados uma vez por tabela (e não uma subconsulta por linha).
+      const agg = `tec AS (SELECT pt.projeto_id, group_concat(t.nome, '|') AS tecs FROM projeto_tecnologia pt JOIN tecnologia t ON t.id = pt.tecnologia_id GROUP BY pt.projeto_id),
+        srv AS (SELECT ps.projeto_id, group_concat(v.nome, '|') AS srvs FROM projeto_servico ps JOIN servico v ON v.id = ps.servico_id GROUP BY ps.projeto_id),
+        doc AS (SELECT projeto_id, count(*) AS documentos, max(nivel_confianca) AS confianca_max, group_concat(DISTINCT tipo_documental) AS tipos_doc
+          FROM documento WHERE confidencialidade IN (${confIn}) GROUP BY projeto_id),
+        cli AS (SELECT cliente_id, count(*) AS projetos_cliente FROM projeto WHERE confidencialidade IN (${confIn}) GROUP BY cliente_id) `;
+      const withAll = cte ? `${cte.trimEnd()}, ${agg}` : `WITH ${agg}`;
+      const fromAll = from.replace('LEFT JOIN segmento s ON s.id = p.segmento_id', `LEFT JOIN segmento s ON s.id = p.segmento_id
+        LEFT JOIN tec ON tec.projeto_id = p.id LEFT JOIN srv ON srv.projeto_id = p.id LEFT JOIN doc ON doc.projeto_id = p.id LEFT JOIN cli ON cli.cliente_id = p.cliente_id`);
+      const itens = this.all(`${withAll}SELECT p.id, p.titulo, p.status_proposta, p.confidencialidade, p.prazo_meses, p.valor, p.margem, p.data_referencia, p.origem,
+          p.descricao, p.area, p.dono, c.nome AS cliente, s.nome AS segmento, tec.tecs, srv.srvs, coalesce(doc.documentos, 0) AS documentos, doc.confianca_max, doc.tipos_doc,
+          coalesce(cli.projetos_cliente, 0) AS projetos_cliente ${ftsUsed ? ', b.trecho, b.rank, b.ocorrencias, b.doc_id, b.tipo AS doc_tipo' : ''}
+        ${fromAll} ORDER BY ${orders[ordenar] ?? orders.relevancia}, p.id`, params).map(fmt);
+      return { total: itens.length, pagina: 1, tamanho: itens.length, itens, facetas: null, consulta: fts, tempoMs: Math.round((performance.now() - t0) * 10) / 10 };
+    }
     params.$limit = Math.min(100, Math.max(1, Number(tamanho)));
     params.$offset = (Math.max(1, Number(pagina)) - 1) * params.$limit;
 
-    const items = this.all(`${cte}SELECT p.id, p.titulo, p.status_proposta, p.confidencialidade, p.prazo_meses, p.valor, p.margem, p.data_referencia, p.origem,
+    // V0.0.4: primeiro só os ids da página (ordenar e cortar é barato); os agregados (tecnologias, documentos…) são
+    // calculados só para essas linhas. Numa consulta só, o SQLite calculava os agregados de todas as linhas antes de
+    // cortar, e cada página ficava mais lenta que a anterior (1,1 s na terceira, com 20 mil propostas).
+    const ordemDocs = ordenar === 'documentos' ? `, (SELECT count(*) FROM documento d WHERE d.projeto_id = p.id AND d.confidencialidade IN (${confIn})) AS documentos` : '';
+    const linhasPagina = this.all(`${cte}SELECT p.id ${ftsUsed ? ', b.trecho, b.rank, b.ocorrencias, b.doc_id, b.tipo AS doc_tipo' : ''}${ordemDocs}
+      ${from} ORDER BY ${orders[ordenar] ?? orders.relevancia}, p.id LIMIT $limit OFFSET $offset`, params);
+    const idsPagina = {};
+    linhasPagina.forEach((r, i) => { idsPagina[`$pg${i}`] = r.id; });
+    const detalhes = linhasPagina.length ? this.all(`SELECT p.id, p.titulo, p.status_proposta, p.confidencialidade, p.prazo_meses, p.valor, p.margem, p.data_referencia, p.origem,
         p.descricao, p.area, p.dono, c.nome AS cliente, s.nome AS segmento,
         (SELECT group_concat(t.nome, '|') FROM projeto_tecnologia pt JOIN tecnologia t ON t.id = pt.tecnologia_id WHERE pt.projeto_id = p.id) AS tecs,
         (SELECT group_concat(v.nome, '|') FROM projeto_servico ps JOIN servico v ON v.id = ps.servico_id WHERE ps.projeto_id = p.id) AS srvs,
@@ -600,16 +639,21 @@ Notas do revisor: ${r.observacoes}` : r.texto,
         (SELECT max(nivel_confianca) FROM documento d WHERE d.projeto_id = p.id AND d.confidencialidade IN (${confIn})) AS confianca_max,
         (SELECT group_concat(DISTINCT d.tipo_documental) FROM documento d WHERE d.projeto_id = p.id AND d.confidencialidade IN (${confIn})) AS tipos_doc,
         (SELECT count(*) FROM projeto p2 WHERE p2.cliente_id = p.cliente_id AND p2.confidencialidade IN (${confIn})) AS projetos_cliente
-        ${ftsUsed ? ', b.trecho, b.rank, b.ocorrencias, b.doc_id, b.tipo AS doc_tipo' : ''}
-      ${from} ORDER BY ${orders[ordenar] ?? orders.relevancia}, p.id LIMIT $limit OFFSET $offset`, params)
-      .map(({ tecs, srvs, tipos_doc, ...r }) => {
-        const out = { ...r, tecnologias: split(tecs), servicos: split(srvs), tiposDocumento: tipos_doc ? tipos_doc.split(',') : [], faixaValor: faixaValor(r.valor) };
-        if (!user.verValores) { delete out.valor; delete out.margem; }
-        return out;
-      });
+      FROM projeto p JOIN cliente c ON c.id = p.cliente_id LEFT JOIN segmento s ON s.id = p.segmento_id
+      WHERE p.id IN (${Object.keys(idsPagina).join(', ')})`, { ...params, ...idsPagina }) : [];
+    const porId = new Map(detalhes.map((d) => [d.id, d]));
+    const items = linhasPagina.map(({ id, documentos: _ordem, ...fts }) => ({ ...porId.get(id), ...fts })).filter((r) => r.id).map(fmt);
 
     const { $limit, $offset, ...facetParams } = params;
     const facet = (sql) => this.all(sql.replace('$IDS', ids), facetParams);
+    // V0.0.4: total e facetas não dependem da página nem da ordem; com 20 mil propostas custam ~0,4 s. Ficam guardados
+    // por filtro e perfil de acesso até a próxima gravação no banco (run limpa o cache) ou por 2 minutos.
+    const chaveCache = JSON.stringify([ids, facetParams]);
+    this.cacheFacetas ??= new Map();
+    const guardado = this.cacheFacetas.get(chaveCache);
+    if (guardado && Date.now() - guardado.em < 120_000) {
+      return { total: guardado.total, pagina: Number(pagina), tamanho: params.$limit, itens: items, facetas: guardado.facetas, consulta: fts, tempoMs: Math.round((performance.now() - t0) * 10) / 10 };
+    }
     const total = this.get(`SELECT count(*) AS n FROM (${ids})`, facetParams).n;
     const facetas = {
       segmentos: facet('SELECT s.nome AS valor, count(*) AS n FROM projeto p JOIN segmento s ON s.id = p.segmento_id WHERE p.id IN ($IDS) GROUP BY s.nome ORDER BY n DESC, valor'),
@@ -618,8 +662,12 @@ Notas do revisor: ${r.observacoes}` : r.texto,
       servicos: facet('SELECT v.nome AS valor, count(*) AS n FROM projeto_servico x JOIN servico v ON v.id = x.servico_id WHERE x.projeto_id IN ($IDS) GROUP BY v.nome ORDER BY n DESC, valor'),
       tiposDocumento: facet(`SELECT d.tipo_documental AS valor, count(DISTINCT d.projeto_id) AS n FROM documento d WHERE d.projeto_id IN ($IDS) AND d.confidencialidade IN (${confIn}) GROUP BY d.tipo_documental ORDER BY n DESC, valor`),
     };
+    if (this.cacheFacetas.size > 300) this.cacheFacetas.clear();
+    this.cacheFacetas.set(chaveCache, { em: Date.now(), total, facetas });
     return { total, pagina: Number(pagina), tamanho: params.$limit, itens: items, facetas, consulta: fts, tempoMs: Math.round((performance.now() - t0) * 10) / 10 };
   }
+
+  limparCacheProjetos() { this.cacheFacetas?.clear(); }
 
   // Detalhe do projeto (UC07): campos, documentos, entidades agregadas, relacionados, conflitos e histórico.
   projectDetail(id, user) {

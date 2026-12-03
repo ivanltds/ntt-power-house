@@ -2,7 +2,7 @@
 // Ver: manchetes geradas por regra. Entender: cartões com uma pergunta cada. Provar: "ver projetos" abre Projetos
 // filtrado. Agir: perguntar ao Radar, copiar o resumo ou, na Curadoria, marcar cadastro de teste (gestor).
 
-import { $, $$, esc, brl, api, userId, currentUser, tipoLabel, onTab, onUserChange, openTab, copyText, toast, dateBR } from './common.js';
+import { $, $$, esc, brl, api, userId, currentUser, tipoLabel, onTab, onUserChange, openTab, copyText, toast, dateBR, state } from './common.js';
 import { icon } from './icons.js';
 import { openProject } from './projetos.js';
 
@@ -125,12 +125,17 @@ function barras(itens, { max = null, fmt = (v) => num(v), drill = null } = {}) {
 // Matriz de calor: uma cor só, do claro ao escuro; o número fica escrito na célula.
 function matriz(mx, { drill }) {
   if (!mx.linhas.length || !mx.colunas.length) return vazio();
-  const max = Math.max(1, ...mx.celulas.flat().map((c) => c.length));
+  // Célula: lista de ids ou, vinda do servidor compactada (V0.0.4), { n, ids } com só os primeiros ids.
+  const nDe = (c) => (Array.isArray(c) ? c.length : c.n);
+  const idsDe = (c) => (Array.isArray(c) ? c : c.ids);
+  const max = Math.max(1, ...mx.celulas.flat().map(nDe));
   return `<div class="pn-mx-wrap"><table class="pn-mx"><thead><tr><th></th>${mx.colunas.map((c) => `<th scope="col" title="${esc(c)}">${esc(c)}</th>`).join('')}</tr></thead><tbody>
     ${mx.linhas.map((l, i) => `<tr><th scope="row">${esc(l)}</th>${mx.colunas.map((c, j) => {
-      const ids = mx.celulas[i][j];
-      return ids.length
-        ? `<td><a href="#" class="pn-cel" style="--i:${Math.round(18 + (47 * ids.length) / max)}%" data-drill='${esc(JSON.stringify(drill(l, c)))}' title="${esc(`${l} × ${c}: ${ids.join(', ')}`)}">${ids.length}</a></td>`
+      const cel = mx.celulas[i][j];
+      const n = nDe(cel);
+      const ids = idsDe(cel);
+      return n
+        ? `<td><a href="#" class="pn-cel" style="--i:${Math.round(18 + (47 * n) / max)}%" data-drill='${esc(JSON.stringify(drill(l, c)))}' title="${esc(`${l} × ${c}: ${ids.join(', ')}${n > ids.length ? ` e mais ${n - ids.length}` : ''}`)}">${n}</a></td>`
         : '<td><span class="pn-cel vazia">·</span></td>';
     }).join('')}</tr>`).join('')}
   </tbody></table></div>`;
@@ -190,7 +195,7 @@ function lenteNegocio(n, v) {
         <dt>Prazo típico</dt><dd>${x.prazoMediano ? `${num(x.prazoMediano)} meses` : '—'}</dd>
         ${v ? `<dt>Valor típico</dt><dd>${mi(x.valorMediano)}</dd>` : ''}
       </dl><a href="#" class="small" data-drill='${esc(JSON.stringify({ status: cls === 'ganhas' ? ['Vendida', 'Em execução', 'Entregue'] : ['Perdida'] }))}'>Ver os ${x.n} projetos</a>` : '<p class="muted small">Nenhuma neste recorte.</p>'}</div>`;
-    const motivos = (lista, vazio) => (lista.length ? `<ul class="pn-gp-motivos">${lista.map((m) => `<li><b>${esc(m.rotulo)}</b> <span class="muted small">${m.ids.length} projeto(s): ${m.ids.map((id) => projLink(id)).join(', ')}</span></li>`).join('')}</ul>` : `<p class="muted small">${vazio}</p>`);
+    const motivos = (lista, vazio) => (lista.length ? `<ul class="pn-gp-motivos">${lista.map((m) => `<li><b>${esc(m.rotulo)}</b> <span class="muted small">${m.n ?? m.ids.length} projeto(s): ${m.ids.map((id) => projLink(id)).join(', ')}${(m.n ?? 0) > m.ids.length ? ` e mais ${m.n - m.ids.length}` : ''}</span></li>`).join('')}</ul>` : `<p class="muted small">${vazio}</p>`);
     cards.push(card({
       id: 'ganhasperdas', pergunta: 'Ganhamos × perdemos: o que muda?', origem: 'IA · sugerido', n: gp.ganhas.n + gp.perdidas.n, largo: true, amostra: true,
       como: 'Ganhas = Vendida, Em execução e Entregue; perdidas = Perdida, no recorte filtrado. Os motivos são sugeridos pelo Radar a partir das lições registradas (lista controlada: preço, escopo, concorrente, relacionamento, prazo, capacidade técnica, desistência) e precisam ser confirmados pelo curador.',
@@ -200,12 +205,6 @@ function lenteNegocio(n, v) {
       perguntar: 'Por que perdemos propostas e o que aprendemos com elas?',
     }));
   }
-  // CR-079: sinais do setor (notícias e tendências de fontes curadas); preenchido depois, sem travar a tela.
-  cards.push(card({
-    id: 'sinais', pergunta: 'O que está acontecendo no setor?', origem: 'IA · sugerido', largo: true,
-    como: 'Notícias das fontes curadas, coletadas uma vez por dia (só título, data, link e um trecho; nada da base sai do Radar). Relevância: alta se cita um cliente da carteira, média se fala de tecnologia que já entregamos no setor, baixa se é só do setor. O link original é sempre a referência.',
-    corpo: '<div id="pn-sinais-lista"><p class="muted small">Carregando os sinais…</p></div>',
-  }));
   cards.push(card({
     id: 'quadrante', amostra: true, dica: 'Cada segmento cai numa zona. Núcleo é o ideal; Risco e Conversão pedem ação.', pergunta: 'Ganhamos onde sabemos entregar?', largo: false, n: n.quadrante.reduce((a, q) => a + q.n, 0),
     como: 'Cada ponto é um segmento. Horizontal: projetos entregues com case de sucesso. Vertical: taxa de ganho. Pontos menores: menos de 3 propostas decididas.',
@@ -244,7 +243,7 @@ function lenteTecnica(t, v) {
     corpo: matriz(t.matriz, { drill: (tec, seg) => ({ tecnologias: [tec], segmentos: [seg], status: ['Entregue'] }) }),
   }));
   cards.push(card({
-    id: 'tendencia', dica: 'Leia cada linha da esquerda para a direita: números subindo indicam tecnologia em alta.', pergunta: 'O que está crescendo ou sumindo?', n: t.tendencia.celulas.flat().length ? new Set(t.tendencia.celulas.flat(2)).size : 0, largo: true,
+    id: 'tendencia', dica: 'Leia cada linha da esquerda para a direita: números subindo indicam tecnologia em alta.', pergunta: 'O que está crescendo ou sumindo?', n: t.tendencia.projetos ?? (t.tendencia.celulas.flat().length ? new Set(t.tendencia.celulas.flat(2)).size : 0), largo: true,
     como: 'Projetos decididos por tecnologia e ano da data de referência.',
     corpo: matriz(t.tendencia, { drill: (tec, a) => ({ tecnologias: [tec], dataDe: `${a}-01-01`, dataAte: `${a}-12-31` }) }),
   }));
@@ -290,12 +289,12 @@ function lentePipeline(p, v) {
   const cards = [];
   const maxN = Math.max(1, ...p.funil.map((f) => f.n));
   cards.push(card({
-    id: 'alertas', dica: 'Comece por aqui: cada linha é uma proposta e o motivo do alerta. Use "Copiar aviso" para mandar ao dono.', pergunta: 'O que precisa de atenção agora?', n: p.alertas.length, largo: true,
+    id: 'alertas', dica: 'Comece por aqui: cada linha é uma proposta e o motivo do alerta. Use "Copiar aviso" para mandar ao dono.', pergunta: 'O que precisa de atenção agora?', n: p.alertasTotal ?? p.alertas.length, largo: true,
     como: `Fora da curva: margem 3 p.p. fora da faixa dos projetos ganhos${p.faixaMargem ? ` (${Math.round(p.faixaMargem.min * 100)}% a ${Math.round(p.faixaMargem.max * 100)}%)` : ''}. Parada: 7 dias sem alteração. Incompleta: falta valor, margem, prazo, dono, data ou segmento. Parecida com perdida: similaridade de 50% ou mais com uma proposta perdida.`,
     corpo: p.alertas.length ? `<ul class="pn-alertas">${p.alertas.map((a) => { const [cls, ic, rot] = NIVEL[a.nivel]; return `<li class="${cls}">
       <span class="pn-nivel">${icon(ic, { size: 14 })}${rot}</span><span class="pn-tipo">${TIPO_ALERTA[a.tipo]}</span>
       <span>${projLink(a.projeto, `${a.projeto} · ${a.titulo}`)} <span class="muted">· ${esc(a.cliente)}${a.dono ? ` · dono: ${esc(a.dono)}` : ''}</span><br><small>${esc(a.texto)}</small></span>
-      <button type="button" class="btn sm ghost" data-copiar="${esc(`${a.projeto} (${a.titulo}) · ${TIPO_ALERTA[a.tipo]}: ${a.texto}`)}" title="Copiar um texto pronto para avisar o dono">${icon('copy', { size: 13 })}Copiar aviso</button></li>`; }).join('')}</ul>` : vazio('Nenhum alerta. O pipeline está em dia.'),
+      <button type="button" class="btn sm ghost" data-copiar="${esc(`${a.projeto} (${a.titulo}) · ${TIPO_ALERTA[a.tipo]}: ${a.texto}`)}" title="Copiar um texto pronto para avisar o dono">${icon('copy', { size: 13 })}Copiar aviso</button></li>`; }).join('')}</ul>${p.alertasTotal > p.alertas.length ? `<p class="muted small">Mostrando os ${p.alertas.length} primeiros de ${p.alertasTotal} alertas.</p>` : ''}` : vazio('Nenhum alerta. O pipeline está em dia.'),
   }));
   cards.push(card({
     id: 'funil', pergunta: 'Como está o funil?', n: p.funil.reduce((a, f) => a + f.n, 0),
@@ -366,9 +365,10 @@ function lenteCuradoria(c, pode) {
       ${c.areasFora.length ? `<p class="pn-alerta warn">${icon('alert', { size: 14 })}Áreas fora da lista: ${c.areasFora.map((a) => `"${esc(a.area)}" (${a.n})`).join(', ')}. Lista atual: ${esc(c.areasPadrao.join(', '))}.</p>` : ''}`,
   }));
   cards.push(card({
-    id: 'incompletos', pergunta: 'Que fichas estão incompletas?', n: c.incompletos.length,
+    id: 'incompletos', pergunta: 'Que fichas estão incompletas?', n: c.incompletosTotal ?? c.incompletos.length,
     como: 'Projetos fora do teste sem algum campo-chave.',
-    corpo: frases(c.incompletos, (p) => `<li>${projLink(p.id, `${p.id} · ${p.titulo}`)} <span class="muted small">· falta ${esc(p.faltando.join(', ').replace('prazo_meses', 'prazo').replace('data_referencia', 'data'))}</span></li>`),
+    corpo: frases(c.incompletos, (p) => `<li>${projLink(p.id, `${p.id} · ${p.titulo}`)} <span class="muted small">· falta ${esc(p.faltando.join(', ').replace('prazo_meses', 'prazo').replace('data_referencia', 'data'))}</span></li>`)
+      + (c.incompletosTotal > c.incompletos.length ? `<p class="muted small">Mostrando as ${c.incompletos.length} primeiras de ${c.incompletosTotal} fichas incompletas.</p>` : ''),
   }));
   if (c.correcoes.length) cards.push(card({
     id: 'correcoes', pergunta: 'Onde a IA mais erra no envio?', n: c.correcoes.reduce((a, x) => a + x.n, 0),
@@ -411,9 +411,9 @@ function miniGrafico(x) {
   const max = Math.max(...itens.map((i) => i.valor), 0) || 1;
   return `<ol class="pn-h-barras">${itens.map((i) => `<li title="${esc(`${i.rotulo}: ${fmtV(i.valor, i.sufixo)}`)}"><span class="pn-h-rot">${esc(i.rotulo)}</span><span class="pn-h-trilho"><span style="width:${Math.max((i.valor / max) * 100, i.valor ? 4 : 0)}%"></span></span><b>${fmtV(i.valor, i.sufixo)}</b></li>`).join('')}</ol>`;
 }
-function heroi(m) {
+function heroi(m, i) {
   const [ic, rot] = TOM[m.tom] ?? TOM.info;
-  return `<button type="button" class="pn-heroi tom-${esc(m.tom ?? 'info')}" data-ir="${esc(m.card)}"${m.lente ? ` data-lente-ir="${esc(m.lente)}"` : ''}${m.oportunidade ? ` data-op-ir="${esc(m.oportunidade)}"` : ''} title="${esc(m.texto)}">
+  return `<button type="button" class="pn-heroi tom-${esc(m.tom ?? 'info')}" data-m="${i}" data-ir="${esc(m.card)}"${m.lente ? ` data-lente-ir="${esc(m.lente)}"` : ''}${m.oportunidade ? ` data-op-ir="${esc(m.oportunidade)}"` : ''} title="${esc(m.texto)}">
     <span class="pn-h-tom">${icon(ic, { size: 13 })}${rot}</span>
     <strong class="pn-h-num">${esc(m.destaque ?? '')}</strong>
     <span class="pn-h-legenda">${esc(m.legenda ?? '')}</span>
@@ -421,6 +421,101 @@ function heroi(m) {
     <span class="pn-h-txt">${esc(m.texto)}</span>
     <span class="pn-h-ir">Ver os números ${icon('arrowRight', { size: 13 })}</span>
   </button>`;
+}
+
+// ---------- Detalhe de uma manchete (CR-011) ----------
+// "Ver os números" abre um painel com o número em destaque (contando até o valor), o gráfico em tamanho grande
+// (rosca para as partes de um todo, medidor para "x de y", barras com o valor) e o gráfico detalhado da visão,
+// com os atalhos para os projetos e para o gráfico na página.
+const reduzMovimento = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function graficoGrande(x) {
+  if (!x) return '';
+  if (x.tipo === 'fracao') {
+    const p = x.total ? Math.round((x.parte / x.total) * 100) : 0;
+    return `<figure class="pn-d-medidor" role="img" aria-label="${x.parte} de ${x.total} (${p}%)">
+      <svg viewBox="0 0 42 42"><circle class="trilho" cx="21" cy="21" r="15.915"></circle><circle class="arco" cx="21" cy="21" r="15.915" style="--da:${p} ${100 - p}"></circle></svg>
+      <figcaption><b>${p}%</b><span>${fmtV(x.parte)} de ${fmtV(x.total)}</span></figcaption></figure>`;
+  }
+  const itens = (x.itens ?? []).filter((i) => i.valor != null);
+  if (!itens.length) return '';
+  if (x.tipo === 'pilha') {
+    const total = itens.reduce((t, i) => t + i.valor, 0) || 1;
+    let acum = 0;
+    const arcos = itens.map((i, k) => {
+      const p = (i.valor / total) * 100;
+      const el = `<circle class="fatia" cx="21" cy="21" r="15.915" style="--da:${p} ${100 - p};stroke-dashoffset:${25 - acum};stroke:${corDe(i, k)}"><title>${esc(`${i.rotulo}: ${fmtV(i.valor)} (${Math.round(p)}%)`)}</title></circle>`;
+      acum += p;
+      return el;
+    }).join('');
+    return `<div class="pn-d-rosca"><figure role="img" aria-label="${esc(itens.map((i) => `${i.rotulo}: ${i.valor}`).join(', '))}">
+        <svg viewBox="0 0 42 42"><circle class="trilho" cx="21" cy="21" r="15.915"></circle>${arcos}</svg>
+        <figcaption><b>${fmtV(total)}</b><span>no total</span></figcaption></figure>
+      <ul class="pn-d-leg">${itens.map((i, k) => `<li><i style="background:${corDe(i, k)}"></i><span>${esc(i.rotulo)}</span><b>${fmtV(i.valor)}</b><small>${Math.round((i.valor / total) * 100)}%</small></li>`).join('')}</ul></div>`;
+  }
+  const max = Math.max(...itens.map((i) => i.valor), 0) || 1;
+  return `<ol class="pn-d-barras">${itens.map((i, k) => `<li><span class="rot">${esc(i.rotulo)}</span><span class="trilho"><span style="--w:${Math.max((i.valor / max) * 100, i.valor ? 3 : 0)}%;background:${corDe(i, k)}"></span></span><b>${fmtV(i.valor, i.sufixo)}</b></li>`).join('')}</ol>`;
+}
+
+// Anima o número do destaque (só a parte numérica do começo: "86%", "+3,2 p.p.", "6 de 7").
+function contar(el) {
+  const m = /^([+−-]?)(\d+(?:[.,]\d+)?)(.*)$/s.exec(el?.textContent ?? '');
+  if (!m || reduzMovimento()) return;
+  const [, sinal, numero, resto] = m;
+  const alvo = Number(numero.replace(',', '.'));
+  const casas = (numero.split(/[.,]/)[1] ?? '').length;
+  const ini = performance.now();
+  const passo = (t) => {
+    const k = Math.min(1, (t - ini) / 900);
+    const v = alvo * (1 - (1 - k) ** 3);
+    el.textContent = `${sinal}${v.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas })}${resto}`;
+    if (k < 1) requestAnimationFrame(passo);
+  };
+  requestAnimationFrame(passo);
+}
+
+function abrirDetalhe(m, irParaGrafico) {
+  let dlg = $('#dlg-manchete');
+  if (!dlg) {
+    dlg = document.createElement('dialog');
+    dlg.id = 'dlg-manchete';
+    dlg.className = 'wide dlg-manchete';
+    dlg.setAttribute('aria-labelledby', 'pn-d-titulo');
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+    document.body.append(dlg);
+  }
+  const [ic, rot] = TOM[m.tom] ?? TOM.info;
+  const [, nome] = LENTES.find(([k]) => k === view.lente) ?? [];
+  const detalhado = $(`#painel #pn-${m.card}`);
+  const corpo = detalhado ? $('.pn-corpo', detalhado)?.innerHTML : '';
+  const titulo = detalhado ? $('header h4', detalhado)?.textContent : '';
+  dlg.innerHTML = `<form method="dialog" class="pn-d tom-${esc(m.tom ?? 'info')}">
+    <header class="dlg-head"><div><span class="sub">Insights · ${esc(nome ?? '')}</span><h3 id="pn-d-titulo"><span class="pn-h-tom">${icon(ic, { size: 13 })}${rot}</span></h3></div><button type="submit" class="icon-btn" title="Fechar">${icon('x')}</button></header>
+    <div class="pn-d-heroi">
+      <div><strong class="pn-d-num">${esc(m.destaque ?? '')}</strong><p class="pn-d-legenda">${esc(m.legenda ?? '')}</p><p class="pn-d-txt">${esc(m.texto)}</p></div>
+      <div class="pn-d-graf">${graficoGrande(m.mini)}</div>
+    </div>
+    ${corpo ? `<section class="pn-d-por-tras"><h4>${icon('chart', { size: 15 })}${esc(titulo || 'Os números por trás')}</h4><div class="pn-corpo">${corpo}</div></section>` : ''}
+    <div class="dialog-actions">
+      ${m.filtro ? `<button type="button" class="btn" data-d="projetos">${icon('folder', { size: 15 })}Ver os projetos</button>` : ''}
+      ${detalhado ? `<button type="button" class="btn" data-d="grafico">${icon('arrowRight', { size: 15 })}Ir para o gráfico na página</button>` : ''}
+      <button type="submit" class="btn primary">Fechar</button>
+    </div>
+  </form>`;
+  $('[data-d=projetos]', dlg)?.addEventListener('click', () => { dlg.close(); drill(m.filtro); });
+  $('[data-d=grafico]', dlg)?.addEventListener('click', () => { dlg.close(); irParaGrafico(); });
+  // Os links do gráfico copiado (projetos, filtros) funcionam aqui também: fecham o painel e seguem.
+  $$('.pn-d-por-tras [data-drill]', dlg).forEach((a) => (a.onclick = (e) => { e.preventDefault(); dlg.close(); drill(JSON.parse(a.dataset.drill)); }));
+  $$('.pn-d-por-tras button:not([data-drill]), .pn-d-por-tras a:not([data-drill])', dlg).forEach((b) => (b.onclick = (e) => { e.preventDefault(); dlg.close(); irParaGrafico(); }));
+  dlg.showModal();
+  dlg.classList.remove('animar');
+  requestAnimationFrame(() => { dlg.classList.add('animar'); contar($('.pn-d-num', dlg)); });
+}
+
+// De onde vêm os números: a base real do Maná (foto de uma data) ou os dados simulados.
+function fonteDados() {
+  const m = state.ctx?.base?.mana;
+  return m ? `Base do Maná importada em ${dateBR(m.importadoEm)} (foto; uso exclusivo do MVP Radar)` : 'Dados simulados do piloto';
 }
 
 // ---------- Tela ----------
@@ -472,34 +567,19 @@ function render() {
     <div class="pn-barra">
       ${filtrosAtivos ? `${sel('pn-seg', 'Segmento', d.opcoes.segmentos, view.filtros.segmento)}${sel('pn-area', 'Prática', d.opcoes.areas, view.filtros.area)}${sel('pn-fy', 'Ano fiscal', d.opcoes.fys ?? [], view.filtros.fy, 'todos os FYs')}` : `<span class="muted small">${view.lente === 'curadoria' ? 'A curadoria olha a base inteira, inclusive os testes.' : 'A prontidão compara cada oportunidade com a base inteira.'}</span>`}
       <span class="pn-meta muted small" title="${d.base.testesOcultos} cadastro(s) de teste fora dos números">${d.base.projetos} projetos${d.base.testesOcultos ? ` · ${d.base.testesOcultos} teste(s) ocultos` : ''} · atualizado ${dateBR(d.geradoEm)} ${new Date(d.geradoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
-      <button type="button" class="btn sm" id="pn-copiar" title="Copiar as manchetes desta lente para colar num e-mail ou no Teams">${icon('copy', { size: 14 })}Copiar resumo</button>
+      <details class="pn-exportar"><summary class="btn sm" title="Levar esta visão para um e-mail, uma apresentação ou um arquivo">${icon('download', { size: 14 })}Exportar ${icon('chevronDown', { size: 13 })}</summary>
+        <div class="pn-exp-menu" role="menu">
+          <button type="button" role="menuitem" id="pn-pdf">${icon('files', { size: 15 })}<span><b>PDF</b><small>A visão inteira, com os gráficos. Na janela de impressão, escolha "Salvar como PDF".</small></span></button>
+          <button type="button" role="menuitem" id="pn-copiar">${icon('copy', { size: 15 })}<span><b>Copiar resumo</b><small>As manchetes em texto, para colar num e-mail ou no Teams.</small></span></button>
+        </div></details>
     </div>
     <h3 class="pn-sec">Em resumo</h3>
-    <section class="pn-herois" aria-label="Resumo de ${esc(nome)}">${d.manchetes[view.lente].map(heroi).join('') || '<p class="muted small">Nada a destacar neste recorte.</p>'}</section>
+    <section class="pn-herois" aria-label="Resumo de ${esc(nome)}">${d.manchetes[view.lente].map((m, i) => heroi(m, i)).join('') || '<p class="muted small">Nada a destacar neste recorte.</p>'}</section>
     <h3 class="pn-sec">Os números por trás</h3>
     <div class="pn-grid">${corpo}</div>
     ${transversal(d.uso)}
-    <p class="muted small pn-rodape">${icon('info', { size: 13 })} Dados simulados do piloto. Os anos são fiscais (abril a março: FY26 = abr/2026 a mar/2027). Barras hachuradas e o aviso "poucos dados" marcam contas com menos de ${d.amostraMinima} itens. "IA · confira antes de usar": extraído automaticamente, sem revisão humana.</p>`;
+    <p class="muted small pn-rodape">${icon('info', { size: 13 })} ${esc(fonteDados())}. Os anos são fiscais (abril a março: FY26 = abr/2026 a mar/2027). Barras hachuradas e o aviso "poucos dados" marcam contas com menos de ${d.amostraMinima} itens. "IA · confira antes de usar": extraído automaticamente, sem revisão humana.</p>`;
   bind();
-  if (view.lente === 'negocio') carregarSinais();
-}
-
-const NIVEL_SINAL = { alta: ['Alta', 'ok'], media: ['Média', 'warn'], baixa: ['Baixa', ''] };
-async function carregarSinais() {
-  const alvo = $('#pn-sinais-lista');
-  if (!alvo) return;
-  let r;
-  try { r = await api(`/api/sinais?userId=${userId()}${view.filtros.segmento ? `&segmento=${encodeURIComponent(view.filtros.segmento)}` : ''}`); } catch { alvo.innerHTML = vazio('Os sinais do setor não carregaram agora. O resto dos Insights segue normal.'); return; }
-  const s = r.saude;
-  const rodape = `<p class="muted small">${s.fontes ? `${s.fontes} fonte(s) curada(s) · última coleta ${s.ultimaColeta ? dateBR(s.ultimaColeta) : 'ainda não feita'}${s.falhas.length ? ` · ${s.falhas.length} fonte(s) com falha na última coleta (${s.falhas.map((x) => esc(x.fonte)).join(', ')})` : ''}` : 'Nenhuma fonte configurada ainda: a lista de fontes (sites da NTT DATA, imprensa setorial e comunicação interna) está sendo definida com a Kelly e o Bruno Miranda.'}${r.podeColetar && s.fontes ? ' <button type="button" class="link-btn" id="pn-coletar">Coletar agora</button>' : ''}</p>`;
-  alvo.innerHTML = (r.itens.length ? `<ul class="pn-sinais">${r.itens.map((i) => `<li>
-      <div class="pn-sinal-top"><span class="pn-nivel ${NIVEL_SINAL[i.relevancia.nivel][1]}">${NIVEL_SINAL[i.relevancia.nivel][0]}</span><a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.titulo)}</a></div>
-      <small class="muted">${esc(i.fonte)}${i.data ? ` · ${dateBR(i.data)}` : ''} · ${esc(i.tipoRotulo)} · por quê: ${esc(i.relevancia.porque)}${i.relevancia.contato ? ` · fale com ${esc(i.relevancia.contato)}` : ''}</small>
-      ${i.resumo ? `<p class="small">${esc(i.resumo)} <span class="pn-selo ia" title="Trecho da fonte, cortado automaticamente">resumo automático</span></p>` : ''}
-      <button type="button" class="link-btn" data-perguntar="${esc(`O que já fizemos sobre: ${i.titulo}`)}">${icon('radar', { size: 13 })}O que já fizemos sobre isso?</button>
-    </li>`).join('')}</ul>` : vazio(s.fontes ? (view.filtros.segmento ? `Nenhum sinal recente de ${view.filtros.segmento}.` : 'Nenhum sinal nos últimos 90 dias.') : 'Ainda sem sinais.')) + rodape;
-  $$('[data-perguntar]', alvo).forEach((b) => (b.onclick = () => { openTab('busca'); const q = $('#query'); q.value = b.dataset.perguntar; q.focus(); }));
-  $('#pn-coletar', alvo)?.addEventListener('click', async (e) => { e.target.disabled = true; e.target.textContent = 'Coletando…'; try { const x = await api('/api/sinais/coletar', { userId: userId() }); toast(`${x.novos} sinal(is) novo(s)${x.falhas.length ? `, ${x.falhas.length} fonte(s) com falha` : ''}`); } catch (err) { toast(err.message, 'error'); } carregarSinais(); });
 }
 
 function drill(det) {
@@ -524,21 +604,44 @@ function bind() {
   $$('[data-copiar]', root).forEach((b) => (b.onclick = async () => { await copyText(b.dataset.copiar); toast('Aviso copiado.'); }));
   $$('[data-op]', root).forEach((b) => (b.onclick = () => { view.oportunidade = b.dataset.op; render(); }));
   $$('[data-ir]', root).forEach((b) => (b.onclick = () => {
+    const ir = () => {
+      const alvo = $(`#pn-${b.dataset.ir}`, $('#painel')) ?? $(`#pn-${b.dataset.ir}`);
+      alvo?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      alvo?.classList.add('pn-foco');
+      setTimeout(() => alvo?.classList.remove('pn-foco'), 1600);
+    };
+    // Manchete da própria visão: abre o detalhe (CR-011). Manchete que leva a outra visão ou oportunidade: vai até lá.
+    const m = b.dataset.m != null && !b.dataset.lenteIr && !b.dataset.opIr ? view.dados.manchetes[view.lente]?.[Number(b.dataset.m)] : null;
+    if (m) return abrirDetalhe(m, ir);
     if (b.dataset.lenteIr) { view.lente = b.dataset.lenteIr; localStorage.setItem(KEY, view.lente); }
     if (b.dataset.opIr) view.oportunidade = b.dataset.opIr;
     if (b.dataset.lenteIr || b.dataset.opIr) render();
-    const alvo = $(`#pn-${b.dataset.ir}`, root) ?? $(`#pn-${b.dataset.ir}`);
-    alvo?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    alvo?.classList.add('pn-foco');
-    setTimeout(() => alvo?.classList.remove('pn-foco'), 1600);
+    ir();
   }));
   if ($('#pn-copiar', root)) $('#pn-copiar', root).onclick = async () => {
     const [, nome] = LENTES.find(([k]) => k === view.lente);
     const f = Object.entries(view.filtros).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(', ');
-    const txt = [`Radar · Insights ${nome} · ${dateBR(view.dados.geradoEm)}${f ? ` (${f})` : ''}`, ...view.dados.manchetes[view.lente].map((m) => `• ${m.texto}`), '(protótipo com dados simulados)'].join('\n');
+    const txt = [`Radar · Insights ${nome} · ${dateBR(view.dados.geradoEm)}${f ? ` (${f})` : ''}`, ...view.dados.manchetes[view.lente].map((m) => `• ${m.texto}`), `(${fonteDados()})`].join('\n');
     await copyText(txt);
+    $('.pn-exportar', root)?.removeAttribute('open');
     toast('Resumo copiado.');
   };
+  // CR-014: PDF da visão pela impressão do navegador (sai com os gráficos como na tela). Um cabeçalho com a visão,
+  // os filtros e a data entra só na impressão; os botões e filtros da tela ficam de fora.
+  if ($('#pn-pdf', root)) $('#pn-pdf', root).onclick = () => {
+    $('.pn-exportar', root)?.removeAttribute('open');
+    const [, nome] = LENTES.find(([k]) => k === view.lente);
+    const f = Object.entries(view.filtros).filter(([, v]) => v).map(([k, v]) => `${{ segmento: 'Segmento', area: 'Prática', fy: 'Ano fiscal' }[k] ?? k}: ${v}`).join(' · ');
+    const cab = document.createElement('div');
+    cab.className = 'pn-print-cab';
+    cab.innerHTML = `<b>NTT DATA · Radar · Insights ${esc(nome)}</b><span>${f ? `${esc(f)} · ` : ''}gerado em ${new Date().toLocaleString('pt-BR')} · ${esc(fonteDados())} · uso interno</span>`;
+    root.prepend(cab);
+    document.body.classList.add('imprimindo-insights');
+    const fim = () => { document.body.classList.remove('imprimindo-insights'); cab.remove(); window.removeEventListener('afterprint', fim); };
+    window.addEventListener('afterprint', fim);
+    window.print();
+  };
+  document.addEventListener('click', (e) => { const d = $('.pn-exportar', root); if (d?.open && !d.contains(e.target)) d.removeAttribute('open'); }, { once: true });
   $$('[data-teste]', root).forEach((b) => (b.onclick = async () => {
     b.disabled = true;
     try {

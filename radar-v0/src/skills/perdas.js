@@ -54,12 +54,19 @@ export function responderPerdas(engine, query, user, { limite = 8 } = {}) {
   if (tema) {
     ids = engine.quickSimilar(tema, user, { status: ['Perdida'] }, 30).filter((x) => x.similaridade >= 0.1).map((x) => x.projeto_id).slice(0, limite);
   } else {
-    ids = [...new Set([...engine.docs.values()].filter((d) => d.meta.status_proposta === 'Perdida' && user.confidencialidades.includes(d.meta.confidencialidade)).map((d) => d.meta.projeto_id))];
+    // V0.0.4: com milhares de perdidas (base do Maná), só as 30 mais recentes são analisadas, como a resposta já mostrava.
+    const perdidas = [...engine.docs.values()].filter((d) => d.meta.status_proposta === 'Perdida' && user.confidencialidades.includes(d.meta.confidencialidade));
+    const data = new Map(perdidas.map((d) => [d.meta.projeto_id, d.meta.data ?? d.meta.data_referencia ?? '']));
+    ids = [...data.keys()].sort((a, b) => String(data.get(b)).localeCompare(String(data.get(a)))).slice(0, 30);
   }
+  // Documentos de cada projeto num índice só (antes: uma volta em todos os documentos para cada projeto).
+  const idsAlvo = new Set(ids);
+  const porProjeto = new Map();
+  for (const d of engine.docs.values()) if (idsAlvo.has(d.meta.projeto_id)) porProjeto.set(d.meta.projeto_id, [...(porProjeto.get(d.meta.projeto_id) ?? []), d]);
   const projetos = ids.map((id) => {
     const p = engine.repo.project(id);
     if (!p || !user.confidencialidades.includes(p.confidencialidade)) return null;
-    const docs = [...engine.docs.values()].filter((d) => d.meta.projeto_id === id && user.confidencialidades.includes(d.meta.confidencialidade) && (user.verValores || !d.meta.contem_valores));
+    const docs = (porProjeto.get(id) ?? []).filter((d) => user.confidencialidades.includes(d.meta.confidencialidade) && (user.verValores || !d.meta.contem_valores));
     const perda = docs.filter((d) => ['ata_validada', 'email', 'case_sucesso'].includes(d.meta.tipo_documental));
     const { motivos, origem } = motivosDoProjeto(perda.length ? perda : docs);
     const licao = perda.map((d) => secao(d.body, 'Lições')).find(Boolean) ?? null;

@@ -13,6 +13,7 @@ import { initActivities } from './atividades.js';
 import { welcomeOnFirstVisit, showPolicy } from './aviso.js';
 import { renderTyped, bindTyped, typeTag, citeNames } from './respostas.js';
 import { openOnePage, openApresentacao } from './onepage.js';
+import { initBaseMana, showImportarMana } from './base-mana.js';
 
 // Status de projeto ganho (Vendida, Em execução, Entregue): só eles viram case (CR-075, R1P4).
 const GANHO = ['Vendida', 'Em execução', 'Entregue'];
@@ -64,8 +65,10 @@ async function init() {
   }
   $$('.tabs button').forEach((b) => (b.onclick = () => openTab(b.dataset.tab)));
   $('#ask').onsubmit = onAsk;
-  $('#filter').oninput = renderDocs;
+  let docsTimer = null;
+  $('#filter').oninput = () => { clearTimeout(docsTimer); docsTimer = setTimeout(loadDocs, 250); };
   setupMenu();
+  initBaseMana();
   setupViews();
   setupConversations();
   initProjects();
@@ -80,7 +83,8 @@ async function init() {
   document.addEventListener('click', (e) => { const a = e.target.closest('[data-politica-link]'); if (a) { e.preventDefault(); showPolicy(); } });
   welcomeOnFirstVisit().catch(() => {});
   // O endereço antigo /insights-novo abre a aba Insights nas visões (as visões viraram a aba principal no CR-069).
-  if (/^\/insig(ht|th)s-novo\/?$/.test(location.pathname)) abrirInsights('visoes');
+  // Aceita também a barra dupla ("//insights-novo") e limpa o endereço para não reabrir a aba no F5.
+  if (/^\/+insig(ht|th)s-novo\/?$/.test(location.pathname)) { history.replaceState(null, '', '/'); abrirInsights('visoes'); }
 }
 
 // ---- Menu "Mais opções": perfil de demonstração, documentos, métricas e ajuda ----
@@ -122,6 +126,7 @@ function setupMenu() {
     if (b.dataset.menu === 'docs') { openTab('projetos'); showView('docs'); }
     if (b.dataset.menu === 'metricas') abrirInsights('metricas'); // agora é uma aba dentro de Insights
     if (b.dataset.menu === 'atividades') openTab('atividades');
+    if (b.dataset.menu === 'mana') showImportarMana();
     if (b.dataset.menu === 'sobre') showGuide();
     if (b.dataset.menu === 'tecnico') showTech();
     if (b.dataset.menu === 'sdlc') showSdlc();
@@ -228,11 +233,30 @@ async function registrarAnexos() {
       f._ctx = r.anexo.id;
       state.conv = state.conv?.id === r.conversa.id ? state.conv : r.conversa;
     } catch (err) {
-      f._ctx = 'erro';
+      // CR-006: o arquivo que não pôde ser lido sai da conversa e o motivo aparece no próprio chat.
       if (err.data?.conversa?.id && !state.conv) state.conv = { id: err.data.conversa.id, turnos: 0 };
-      toast(`${f.name}: ${err.message}`, 'error');
+      state.anexos.splice(state.anexos.indexOf(f), 1);
+      avisarNoChat(`Não consegui ler <b>${esc(f.name)}</b>: ${esc(err.message)}`);
     }
   }
+  pintarAnexos();
+}
+
+// Aviso do Radar dentro da conversa (formato não aceito, arquivo que não abriu), em vez de uma notificação solta.
+function avisarNoChat(html) {
+  $('#chat .welcome')?.remove();
+  const m = addMsg('bot', `<p class="answer aviso-chat">${icon('alert', { size: 15 })}<span>${html}</span></p>`);
+  m.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+// Separa os arquivos que o Radar lê dos de formato não aceito (ex.: imagens), avisando estes no chat (CR-006).
+function filtrarFormatos(files) {
+  const aceitos = (state.ctx?.catalogo?.formatosUpload ?? []).map((f) => f.toLowerCase());
+  if (!aceitos.length) return files;
+  const ok = files.filter((f) => aceitos.includes(f.name.split('.').pop().toLowerCase()));
+  const fora = files.filter((f) => !ok.includes(f));
+  if (fora.length) avisarNoChat(`${fora.length === 1 ? `O arquivo <b>${esc(fora[0].name)}</b> não pode ser lido` : `Os arquivos ${fora.map((f) => `<b>${esc(f.name)}</b>`).join(', ')} não podem ser lidos`}: formato não aceito. Formatos aceitos: ${esc(aceitos.join(', ').toUpperCase())}. Nada foi anexado${ok.length ? ' além dos outros arquivos' : ''}.`);
+  return ok;
 }
 
 // Destino do envio decidido pelo servidor (skill enviar_arquivo): envia direto, oferece opções ou pergunta o projeto.
@@ -328,6 +352,7 @@ async function onAsk(e) {
   const pending = addMsg('bot', `<span class="typing">${icon('loader', { cls: 'spin' })}${lendo ? 'Lendo o arquivo…' : 'Buscando…'}</span>`);
   try {
     if (lendo) await registrarAnexos();
+    if (lendo && !state.anexos?.length && query === 'Resuma o arquivo anexado') { pending.remove(); return; }
     const r = await api('/api/buscar', { query, userId: userId(), opportunityId: state.foco?.id || undefined, conversaId: state.conv?.id, pendentes: state.anexos?.length ?? 0 });
     pending.innerHTML = renderAnswer(r);
     bindAnswer(pending, r);
@@ -545,14 +570,23 @@ async function useAsBase(id) {
   }, { base: p });
 }
 
+// V0.0.4: o filtro roda no servidor e a tabela mostra no máximo 200 linhas (a base do Maná tem milhares de documentos).
+// Só carrega com a lista de Documentos aberta; só a resposta da busca mais recente é desenhada.
+let docsPedido = 0;
 async function loadDocs() {
-  state.docs = await api(`/api/documentos?userId=${userId()}`);
+  if ($('#docs-view').classList.contains('hidden')) return;
+  const n = ++docsPedido;
+  const f = $('#filter').value.trim();
+  const r = await api(`/api/documentos?userId=${userId()}&q=${encodeURIComponent(f)}`);
+  if (n !== docsPedido) return;
+  state.docs = r;
   renderDocs();
 }
 
 function renderDocs() {
-  const f = $('#filter').value.toLowerCase();
-  const docs = state.docs.filter((d) => !f || JSON.stringify(d).toLowerCase().includes(f) || tipoLabel(d.tipo).toLowerCase().includes(f));
+  const f = $('#filter').value.trim();
+  const { itens: docs = [], total = 0 } = state.docs ?? {};
+  $('#docs-total').textContent = total > docs.length ? `Mostrando ${docs.length} de ${total.toLocaleString('pt-BR')} documentos. Escreva no filtro para achar o que procura.` : `${total.toLocaleString('pt-BR')} documento${total === 1 ? '' : 's'}`;
   $('#docs').innerHTML = docs.length ? docs
     .map((d) => `<tr>
       <td><a href="#" data-doc="${d.id}" class="doc-link">${icon('file', { size: 16 })}<span>${esc(d.documento ?? tipoLabel(d.tipo))}<small>${esc(d.cliente)}</small></span></a></td>
@@ -612,8 +646,11 @@ function renderConvBar() {
 function renderMemory() {
   const n = Math.min(state.conv?.turnos ?? 0, 8);
   $('#memory').classList.toggle('hidden', !n);
-  $('#memory').innerHTML = `${icon('layers', { size: 14 })}lembrando ${n} pergunta${n > 1 ? 's' : ''}<button type="button" class="forget" title="Esquecer e começar do zero" aria-label="Esquecer e começar do zero">${icon('x', { size: 12 })}</button>`;
-  $('#memory').title = 'As próximas perguntas consideram o que já foi perguntado nesta conversa';
+  // Etiqueta compacta (comentário do C19): só o ícone e o número; a explicação fica na dica.
+  const txt = `Lembrando ${n} pergunta${n > 1 ? 's' : ''}: as próximas respostas consideram o que já foi perguntado nesta conversa. O X esquece e começa do zero.`;
+  $('#memory').innerHTML = `${icon('layers', { size: 13 })}<span class="n">${n}</span><button type="button" class="forget" title="Esquecer e começar do zero" aria-label="Esquecer e começar do zero">${icon('x', { size: 11 })}</button>`;
+  $('#memory').title = txt;
+  $('#memory').setAttribute('aria-label', txt);
   $('#memory .forget').onclick = newConversation;
 }
 
@@ -811,8 +848,29 @@ async function openConversation(id) {
   openTab('busca');
 }
 
+// "Nova conversa" começa do zero de verdade (CR-007): sem a proposta em foco e sem os arquivos da conversa anterior.
+function novaConversaLimpa() {
+  setFocus(null);
+  state.anexos = [];
+  pintarAnexos();
+  newConversation();
+}
+
+// Outras telas abrem uma conversa nova na aba Perguntar (CR-016, CR-020): opcionalmente com um projeto em foco,
+// a pergunta já escrita e, com enviar, já enviada. detail: { foco?, pergunta?, enviar? }
+function abrirNovaConversa({ foco = null, pergunta = '', enviar = false } = {}) {
+  openTab('busca');
+  novaConversaLimpa();
+  if (foco) { setFocus(foco); newConversation(); }
+  $('#query').value = pergunta;
+  atualizarEnviar();
+  if (enviar && pergunta.trim()) onAsk();
+  else { const q = $('#query'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+}
+
 function setupConversations() {
-  $('#new-conv').onclick = newConversation;
+  $('#new-conv').onclick = novaConversaLimpa;
+  document.addEventListener('radar:nova-conversa', (e) => abrirNovaConversa(e.detail ?? {}));
   // CR-077: a conversa da ficha do projeto abre aqui em tela cheia; perguntas feitas na ficha atualizam a lista.
   document.addEventListener('radar:abrir-conversa', (e) => openConversation(e.detail.id));
   document.addEventListener('radar:conversas-mudaram', () => loadConversations());
@@ -835,7 +893,7 @@ function setupConversations() {
   atualizarEnviar();
   // Com uma proposta em foco, os arquivos anexados já sobem para esse projeto; sem foco, ficam anexados até dizer o projeto.
   $('#anexar').onchange = async (e) => {
-    const files = [...e.target.files];
+    const files = filtrarFormatos([...e.target.files]);
     e.target.value = '';
     if (!files.length) return;
     if (state.foco) {

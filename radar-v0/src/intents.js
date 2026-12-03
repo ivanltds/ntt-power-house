@@ -67,6 +67,7 @@ export function filtrosDaPergunta(norm) {
   if (/\bentregue/.test(norm)) status.add('Entregue');
   if (/\bem execucao/.test(norm)) status.add('Em execução');
   if (/\bcancelad/.test(norm)) status.add('Cancelada');
+  if (/\b(no bid|nobid|declinad[ao]s|nao participamos)\b/.test(norm)) status.add('No Bid');
   const desde = norm.match(/\b(?:desde|a partir de)\s+(20\d{2})\b/);
   const ano = norm.match(/\b(?:em|de|no ano de)\s+(20\d{2})\b/);
   return {
@@ -83,6 +84,22 @@ const PALAVRAS_DE_PEDIDO = new Set(('liste listar listagem lista listem relacao 
   + 'segmentos segmento areas area setores clientes cliente tecnologias servicos status anos ano possuem possui ha fizemos feitos me faca faz '
   + 'perdidas perdidos perdemos ganhas ganhos vendidas entregues andamento abertas execucao canceladas desde partir '
   + 'foram foi sao estao esta estavam aqui sistema radar existentes atuais hoje agora ate').split(' '));
+// Tema da pergunta para listar ou contar (CR-019, CR-001): as palavras que sobram tirando pedido, segmento, status e ano.
+// "quantos projetos de churn temos?" -> "churn"; "consolidado dos projetos de fraude em seguros" -> "fraude" (Seguros vira
+// filtro de segmento). Tecnologias e serviços ficam no tema (a busca por texto acha mais do que a etiqueta do cadastro).
+const PALAVRAS_SEGMENTO = new Set(Object.values(SEGMENTS).flat().flatMap((t) => t.split(' ')));
+const PALAVRAS_STATUS = /^(perdid[ao]s?|ganh[ao]s?|vendid[ao]s?|entregues?|fechad[ao]s?|abert[ao]s?|cancelad[ao]s?|enviad[ao]s?|negociac(ao|oes)|elaborac(ao|oes)|execucao|andamento|pipeline|nobid|bid|declinad[ao]s?)$/;
+const PALAVRAS_VAZIAS = new Set('faca fazer gere gerar monte montar traga trazer me mim voce vc pode poderia favor por favor ai la nesse nessa desse dessa esse essa isso sobre tipo tipos geral completo completa total totais numero quantidade'.split(' '));
+export function temaDaPergunta(query) {
+  const palavras = normalize(query).split(' ').filter((w) => w.length > 2 && !/^20\d{2}$/.test(w) && !/^p\d{3}$/.test(w)
+    && !PALAVRAS_DE_PEDIDO.has(w) && !PALAVRAS_VAZIAS.has(w) && !PALAVRAS_SEGMENTO.has(w) && !PALAVRAS_STATUS.test(w));
+  return [...new Set(palavras)].join(' ');
+}
+// Pedido explícito de inventário ou contagem: com tema, vira listagem filtrada pelo texto (não busca de parecidos).
+// "liste projetos de previsão de demanda" continua sendo busca de parecidos (o tema manda); consolidado, inventário,
+// contagem e "todos os" pedem o conjunto inteiro.
+export const PEDE_INVENTARIO = /\b(consolidado|consolide|consolida|inventario|relacao|quant[oa]s|todos os|todas as)\b/;
+
 export function temAssunto(query, entidades) {
   const termos = new Set([...entidades.segmentos, ...entidades.tecnologias, ...entidades.servicos].flatMap((t) => normalize(t).split(' ')));
   const dicionario = new Set([SEGMENTS, TECHNOLOGIES, SERVICES].flatMap((d) => Object.values(d).flat()).flatMap((t) => t.split(' ')));
@@ -127,21 +144,16 @@ export class IntentTools {
   // Filtros no formato da exploração (UC08), a partir do formato simples das intenções.
   repoFilters(f = {}) {
     return {
-      q: '', segmentos: f.segmentos ?? [], status: f.status ?? [], tecnologias: f.tecnologias ?? [], modoTecnologias: 'qualquer',
+      q: f.texto ?? '', modoTexto: 'todas', segmentos: f.segmentos ?? [], status: f.status ?? [], tecnologias: f.tecnologias ?? [], modoTecnologias: 'qualquer',
       servicos: f.servicos ?? [], modoServicos: 'qualquer', tiposDocumento: [], cliente: f.cliente ?? '',
       dataDe: f.anoDe ? `${f.anoDe}-01-01` : null, dataAte: f.anoAte ? `${f.anoAte}-12-31` : null,
     };
   }
 
-  // Todos os projetos visíveis ao usuário com os filtros (a base do piloto é pequena; pagina de 100 em 100).
+  // Todos os projetos visíveis ao usuário com os filtros, numa consulta só (a base do Maná tem ~20 mil).
   visible(user, filtros = {}) {
-    const out = [];
-    for (let pagina = 1; pagina < 50; pagina++) {
-      const r = this.repo.searchProjects(this.repoFilters(filtros), user, { ordenar: 'data', pagina, tamanho: 100 });
-      out.push(...r.itens);
-      if (out.length >= r.total || !r.itens.length) return { total: r.total, itens: out };
-    }
-    return { total: out.length, itens: out };
+    const { total, itens } = this.repo.searchProjects(this.repoFilters(filtros), user, { ordenar: 'data', todos: true });
+    return { total, itens };
   }
 
   listar(user, filtros = {}, { limite = LIMITE_LISTA } = {}) {
@@ -177,20 +189,34 @@ export class IntentTools {
     return { campo: por, rotulo: AGRUPAVEIS[por], total, filtros: limpaFiltros(filtros), linhas };
   }
 
+  // Título e cliente já normalizados, guardados por projeto (a chave inclui o texto atual, então edição não fica velha).
+  titulo(p) {
+    this.cacheTitulos ??= new Map();
+    const chave = `${p.id}|${p.titulo}|${p.cliente}`;
+    let t = this.cacheTitulos.get(chave);
+    if (!t) {
+      if (this.cacheTitulos.size > 60000) this.cacheTitulos.clear();
+      t = { tt: [...new Set(tokenize(p.titulo))], nt: normalize(p.titulo), nc: normalize(p.cliente) };
+      this.cacheTitulos.set(chave, t);
+    }
+    return t;
+  }
+
   // Acha projetos pelo código, pelo título ou pelo cliente. Grau de 0 a 1.
+  // V0.0.4: lê só id, título, cliente e status (a consulta completa custava ~0,4 s por pergunta com 20 mil propostas).
   localizar(user, texto, { limite = 5 } = {}) {
     if (!texto?.trim()) return [];
-    const { itens } = this.visible(user);
+    const itens = this.repo.titulosVisiveis(user);
     const codigos = [...texto.matchAll(/\bP\d{3}\b/gi)].map((m) => m[0].toUpperCase());
     const q = new Set(tokenize(texto));
     const nq = ` ${normalize(texto)} `;
     return itens.map((p) => {
       if (codigos.includes(p.id)) return { p, grau: 1 };
-      const tt = [...new Set(tokenize(p.titulo))];
+      const { tt, nt, nc } = this.titulo(p);
       const comuns = tt.filter((t) => q.has(t)).length;
       let grau = tt.length ? comuns / tt.length : 0;
-      if (nq.includes(` ${normalize(p.titulo)} `)) grau = Math.max(grau, 0.98);
-      if (nq.includes(` ${normalize(p.cliente)} `)) grau = Math.max(grau, 0.7);
+      if (nq.includes(` ${nt} `)) grau = Math.max(grau, 0.98);
+      if (nq.includes(` ${nc} `)) grau = Math.max(grau, 0.7);
       return { p, grau };
     })
       .filter((x) => x.grau >= 0.6)
@@ -238,7 +264,7 @@ export class IntentTools {
 function limpaFiltros(f = {}) {
   const out = {};
   for (const k of ['segmentos', 'tecnologias', 'servicos', 'status']) if (f[k]?.length) out[k] = f[k];
-  for (const k of ['cliente', 'anoDe', 'anoAte']) if (f[k]) out[k] = f[k];
+  for (const k of ['cliente', 'anoDe', 'anoAte', 'texto']) if (f[k]) out[k] = f[k];
   return out;
 }
 
@@ -263,6 +289,7 @@ const top = (linhas, n = 3) => list(linhas.slice(0, n).map((l) => `${l.valor} ($
 
 export function descreverFiltros(f = {}) {
   const partes = [];
+  if (f.texto) partes.push(`sobre “${f.texto}”`);
   if (f.segmentos?.length) partes.push(`em ${list(f.segmentos)}`);
   if (f.status?.length) partes.push(`com status ${list(f.status.map((s) => s.toLowerCase()))}`);
   if (f.tecnologias?.length) partes.push(`com ${list(f.tecnologias)}`);
