@@ -173,7 +173,7 @@ const TICKETS = ['tickets', 'files', 'Tickets', () => carregando(), async (body)
 // ---------- Roteiro de testes ----------
 // Cenário que não passou na versão anterior (destaque e filtro no roteiro da versão atual).
 const antes = (q, id) => q.naoPassaramAntes?.cenarios?.[id] ?? null;
-const AREA_ICON = { conversas: 'message', projetos: 'folder', upload: 'upload', insights: 'chart' };
+const AREA_ICON = { base: 'files', conversas: 'message', projetos: 'folder', upload: 'upload', insights: 'chart' };
 const PRIORIDADE = { alta: 'Prioridade alta', media: 'Prioridade média' };
 
 // Registros do cenário por resultado: o que foi feito e por quem (a métrica usa só o mais recente).
@@ -228,7 +228,7 @@ const ROTEIRO = ['roteiro', 'check', 'Roteiro de testes', () => carregando(), as
 }];
 
 function montarRoteiro(body, q) {
-  const AREAS = Object.fromEntries(['conversas', 'projetos', 'upload', 'insights'].filter((a) => q.roteiro.some((c) => c.area === a)).map((a) => [a, q.rotulos.areas[a]]));
+  const AREAS = Object.fromEntries(['base', 'conversas', 'projetos', 'upload', 'insights'].filter((a) => q.roteiro.some((c) => c.area === a)).map((a) => [a, q.rotulos.areas[a]]));
   // Tela e prioridade: multisseleção (vazio = todas). Situação: escolha única.
   const filtro = { area: new Set(), prioridade: new Set(), situacao: 'todos' };
   const temAntes = Object.keys(q.naoPassaramAntes?.cenarios ?? {}).length > 0;

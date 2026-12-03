@@ -7,3 +7,10 @@ data/radar.db*
 .env
 data/termos.json
 data/qualidade.json
+# Base real do Maná: nunca versionar a planilha nem o que é derivado dela.
+data/base.json
+data/contas-mana.json
+data/segmentos-por-conta.json
+data/*.novo
+data/vectorstore/*.novo
+*mana*.xlsx

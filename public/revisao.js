@@ -67,6 +67,8 @@ export async function abrirRevisao(ids, { onFim, criarProjeto = false } = {}) {
     $('#rev-corpo', dlg).innerHTML = `<p class="muted">${icon('loader', { size: 16, cls: 'spin' })} Extraindo os dados…</p>`;
     if (!dlg.open) dlg.showModal();
     const job = await quandoPronto(id);
+    const v = job.sugestao?.vinculo ?? {};
+    await garantirProjetos([job.projeto_alvo_id, v.projetoAlvo, ...(v.sugestoes ?? []).map((x) => x.projeto_id)]);
     $('#rev-nome', dlg).textContent = job.nome_arquivo;
     if (job.status !== 'aguardando_revisao') { feitos++; proximo(); return; }
     $('#rev-corpo', dlg).innerHTML = reviewForm(job, '', { enxuta: true, criarProjeto });

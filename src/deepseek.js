@@ -354,7 +354,8 @@ export function autenticacaoAzure(env) {
   };
 }
 
-export function createLLM(env = process.env) {
+// Com a base real do Maná, só a Azure OpenAI da NTT pode receber dados (regra do IBISA): o DeepSeek fica desligado.
+export function createLLM(env = process.env, { baseReal = false } = {}) {
   const provedor = env.LLM_PROVIDER ?? (env.AZURE_OPENAI_ENDPOINT ? 'azure' : 'deepseek');
   if (provedor === 'azure' && (env.AZURE_OPENAI_ENDPOINT || env.AZURE_OPENAI_BASE_URL) && env.AZURE_OPENAI_DEPLOYMENT && (env.AZURE_OPENAI_API_KEY || env.IDENTITY_ENDPOINT)) {
     return new DeepSeekLLM({
@@ -366,6 +367,10 @@ export function createLLM(env = process.env) {
       esforco: env.AZURE_OPENAI_REASONING_EFFORT ?? 'low',
       timeoutMs: Number(env.AZURE_OPENAI_TIMEOUT_MS ?? 45000),
     });
+  }
+  if (provedor === 'deepseek' && env.DEEPSEEK_API_KEY && baseReal) {
+    console.warn('Base real do Maná ativa: o DeepSeek não pode receber esses dados. A IA fica no modo offline (configure a Azure OpenAI).');
+    return new MockLLM();
   }
   if (provedor === 'deepseek' && env.DEEPSEEK_API_KEY) {
     return new DeepSeekLLM({

@@ -161,6 +161,7 @@ function negocio(ps, valores) {
 // sugeridos (lista controlada, a partir das lições) e as perdas que viraram aprendizado, com quem conduziu.
 function ganhasPerdas(ps, valores) {
   const G = ps.filter(ganho), P = ps.filter(perdido);
+  const porId = new Map(ps.map((p) => [p.id, p]));
   const topo = (lista, f) => [...conta(lista.flatMap(f), (x) => x)].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([nome, n]) => ({ nome, n, pct: pct(n, lista.length) }));
   const mediana = (xs) => { const v = xs.filter((x) => x != null).sort((a, b) => a - b); return v.length ? v[Math.floor((v.length - 1) / 2)] : null; };
   const perfil = (g) => ({
@@ -168,7 +169,7 @@ function ganhasPerdas(ps, valores) {
     tecnologias: topo(g, (p) => p.tecnologias), servicos: topo(g, (p) => p.servicos),
     prazoMediano: mediana(g.map((p) => p.prazo_meses)),
     valorMediano: valores ? mediana(g.map((p) => p.valor)) : null,
-    comCase: pct(g.filter((p) => p.relacionados.some((r) => r.sim >= 0.3 && ps.find((x) => x.id === r.id && temCase(x)))).length, g.length),
+    comCase: pct(g.filter((p) => p.relacionados.some((r) => r.sim >= 0.3 && porId.has(r.id) && temCase(porId.get(r.id)))).length, g.length),
   });
   const textoDe = (p) => [...p.licoes.map((l) => l.texto)].join(' ');
   const motivos = (g, lista) => {
@@ -228,7 +229,7 @@ function tecnica(ps, valores, anoAtual) {
 
 // ---------------- Pipeline ----------------
 function pipeline(ps, valores, hoje) {
-  const ordem = ['Em elaboração', 'Enviada', 'Em negociação', 'Vendida', 'Em execução', 'Entregue', 'Perdida', 'Cancelada'];
+  const ordem = ['Em elaboração', 'Enviada', 'Em negociação', 'Vendida', 'Em execução', 'Entregue', 'Perdida', 'Cancelada', 'No Bid'];
   const funil = ordem.map((s) => { const g = ps.filter((p) => p.status_proposta === s); return { status: s, n: g.length, valor: valores ? soma(g.map((p) => p.valor)) : null }; }).filter((x) => x.n);
   const hist = ps.filter((p) => ganho(p) && p.margem != null).map((p) => p.margem);
   const faixaMargem = hist.length >= AMOSTRA_MINIMA ? { min: Math.min(...hist), max: Math.max(...hist) } : null;
@@ -438,6 +439,30 @@ export function montarPainel(repo, user, { oportunidades = [], turnos = [], even
     lentes: l,
     uso: uso(turnos, eventos, vivos),
   };
+}
+
+// V0.0.4 (base do Maná, ~20 mil propostas): a tela não precisa das listas inteiras de ids (eram 700 KB por chamada).
+// Mantém os números e devolve só o que a tela mostra: até 12 ids por motivo e por célula das matrizes, até 100 alertas e
+// fichas incompletas, com o total ao lado. Os números (n, contagens) são calculados antes de cortar.
+const CORTE_IDS = 12;
+const CORTE_LISTA = 100;
+export function compactarPainel(d) {
+  const l = d.lentes;
+  const semIds = (o) => { if (o) delete o.ids; };
+  if (l.negocio?.carteira) Object.values(l.negocio.carteira).forEach(semIds);
+  const gp = l.negocio?.ganhasPerdas;
+  if (gp) {
+    semIds(gp.ganhas);
+    semIds(gp.perdidas);
+    for (const m of gp.motivosPerda ?? []) { m.n = m.ids.length; m.ids = m.ids.slice(0, CORTE_IDS); }
+  }
+  for (const mx of [l.tecnica?.matriz, l.tecnica?.tendencia].filter(Boolean)) {
+    mx.projetos = new Set(mx.celulas.flat(2)).size;
+    mx.celulas = mx.celulas.map((linha) => linha.map((ids) => ({ n: ids.length, ids: ids.slice(0, CORTE_IDS) })));
+  }
+  if (l.pipeline?.alertas?.length > CORTE_LISTA) { l.pipeline.alertasTotal = l.pipeline.alertas.length; l.pipeline.alertas = l.pipeline.alertas.slice(0, CORTE_LISTA); }
+  if (l.curadoria?.incompletos?.length > CORTE_LISTA) { l.curadoria.incompletosTotal = l.curadoria.incompletos.length; l.curadoria.incompletos = l.curadoria.incompletos.slice(0, CORTE_LISTA); }
+  return d;
 }
 
 // Resumo para agentes de relatório (endpoint com chave): manchetes por lente e números-chave, sem listas de projetos.

@@ -19,8 +19,11 @@ import { can, capabilities, PROIBIDO } from './permissions.js';
 import { proposalExportOptions, exportProposal, onePagePreview, exportOnePage, casesParaApresentacao, exportApresentacao } from './export/index.js';
 import { MODELOS, SECOES } from './export/modelo.js';
 import { TIPOS_DOCUMENTAIS } from './analysis.js';
-import { STATUS_PROPOSTA, CONFIDENCIALIDADES } from './db/repo.js';
+import { Repo, STATUS_PROPOSTA, CONFIDENCIALIDADES } from './db/repo.js';
+import { baseAtiva, baseReal, importarMana, MAX_PLANILHA_BYTES, MARCADOR_PATH, lerSegmentosCsv, gravarCurados, lerCurados, contasCsv } from './mana.js';
 import { SUPPORTED } from './extract/formats.js';
+import { normalize } from './text.js';
+import zlib from 'node:zlib';
 import { maskSensitive, maskFields, TERMO_VERSAO } from './sensitive.js';
 import { ROOT, DB_PATH, STORE_PATH, AUDITORIA_DIR, CONVERSAS_PATH, CORPUS_DIR, DATA_DIR } from './config.js';
 import { AnexoStore, resumoPublico } from './skills/anexos.js';
@@ -30,8 +33,7 @@ import { criarHospedagem, hospedarTodas } from './imagens.js';
 import { VERSAO } from './version.js';
 import { criarAcessoRelatorio, montarRelatorio, RELATORIO_PATH, RELATORIO_INSIGHTS_PATH, usuarioRelatorio } from './relatorio.js';
 import { resumoCampanha } from './campanha.js';
-import { montarPainel, resumoExecutivo } from './painel.js';
-import { SinaisStore, agendarColeta } from './sinais.js';
+import { montarPainel, resumoExecutivo, compactarPainel } from './painel.js';
 
 loadEnv(path.join(ROOT, '.env'));
 
@@ -41,11 +43,13 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 // Primeira execução: cria o banco com a massa piloto e o índice vetorial.
 if (!fs.existsSync(DB_PATH) || !fs.existsSync(STORE_PATH)) {
+  // Sem banco, a base volta a ser a de dados simulados: o marcador da base do Maná deixa de valer.
+  if (!fs.existsSync(DB_PATH)) fs.rmSync(MARCADOR_PATH, { force: true });
   const r = ingest();
   console.log(`Base preparada: ${r.projects} projetos, ${r.documents} documentos, ${r.chunks} trechos`);
 }
 
-const engine = new RadarEngine({ llm: createLLM() });
+const engine = new RadarEngine({ llm: createLLM(process.env, { baseReal: baseReal() }) });
 const audit = new AuditLog(AUDITORIA_DIR);
 const conversations = new ConversationStore(CONVERSAS_PATH);
 // UC15: arquivos lidos na conversa ficam só nela e são apagados com ela. Na partida, apaga os de conversas que não existem mais.
@@ -66,6 +70,18 @@ function reindex() {
   return r;
 }
 const uploads = new UploadService(engine, { reindex });
+let importando = false;
+
+// Quem pode importar a base e mexer nos segmentos por conta: gestor e, se RADAR_ADMINS estiver definido,
+// só os e-mails da lista (o login corporativo do App Service informa quem é a pessoa no cabeçalho).
+function podeImportar(req, url) {
+  const user = engine.user(url.searchParams.get('userId'));
+  if (!can(user, 'importarBase')) return [403, { erro: PROIBIDO.importarBase }];
+  const admins = String(process.env.RADAR_ADMINS ?? '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const quem = String(req.headers['x-ms-client-principal-name'] ?? '').toLowerCase();
+  if (admins.length && !admins.includes(quem)) return [403, { erro: 'Seu usuário não está na lista de quem pode importar a base (RADAR_ADMINS).' }];
+  return null;
+}
 
 // Filtros da exploração vêm na query string; listas separadas por vírgula.
 function filtersFrom(url) {
@@ -101,25 +117,40 @@ function registrarMascaramento(contexto, user, achados) {
 // Qualidade da versão: feedbacks com código de correção e roteiro regressivo (só texto em disco).
 const qualidade = new QualityStore(path.join(DATA_DIR, 'qualidade.json'));
 
-// CR-079: sinais do setor (fontes curadas em DATA_DIR/sinais-fontes.json), coletados de madrugada.
-const sinais = new SinaisStore(DATA_DIR);
-const vocabSinais = () => { const t = engine.repo.taxonomy(); return { segmentos: t.segmentos.map((x) => x.nome), tecnologias: t.tecnologias.map((x) => x.nome) }; };
-agendarColeta(sinais, vocabSinais);
 
+// V0.0.4: com a base do Maná o painel leva ~1 s para montar; a tela pede de novo a cada filtro e a cada visita.
+// Guarda por 2 minutos por usuário e filtro; gravações na base limpam o cache, então edições aparecem na hora.
+const cachePainel = new Map();
+const PAINEL_TTL_MS = 2 * 60 * 1000;
+function painelParaTela(user, filtros = {}) {
+  const chave = `${user.id}|${JSON.stringify(filtros)}`;
+  const c = cachePainel.get(chave);
+  if (c && Date.now() - c.em < PAINEL_TTL_MS) return c.dados;
+  const dados = compactarPainel(painelPara(user, filtros));
+  if (cachePainel.size > 200) cachePainel.clear();
+  cachePainel.set(chave, { em: Date.now(), dados });
+  return dados;
+}
 function painelPara(user, filtros = {}) {
   return montarPainel(engine.repo, user, { oportunidades: engine.opportunities, turnos: audit.read(audit.turnsFile), eventos: audit.read(audit.eventsFile), filtros });
 }
 // Imagens dos tickets vão para o ImgBB (IMGBB_API_KEY); sem a chave, não são guardadas.
-const hospedagem = criarHospedagem();
+// Com a base real do Maná, nunca: o ImgBB é um serviço público fora da NTT e as telas teriam dados reais.
+const hospedagemConfigurada = criarHospedagem();
+const hospedagem = () => (baseReal() ? null : hospedagemConfigurada);
 const AMOSTRAS = path.join(ROOT, 'amostras');
 const invalido = (fn) => { try { return fn(); } catch (err) { return [400, { erro: err.message }]; } };
 
 const CAMPOS_TEXTO_PROJETO = ['titulo', 'descricao', 'objetivo', 'dono', 'area', 'link_sharepoint'];
 const CAMPOS_TEXTO_DOCUMENTO = ['titulo', 'resumo', 'observacoes', 'autor', 'versao'];
 
+// Respostas JSON grandes vão comprimidas quando o navegador aceita (V0.0.4: com a base do Maná, listas de
+// propostas e os Insights passam de centenas de KB; ids repetidos comprimem cerca de 10 vezes).
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers });
-  res.end(JSON.stringify(body));
+  const json = JSON.stringify(body);
+  const gzip = json.length > 16_000 && /\bgzip\b/.test(String(res.req?.headers?.['accept-encoding'] ?? ''));
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', Vary: 'Accept-Encoding', ...(gzip ? { 'Content-Encoding': 'gzip' } : {}), ...headers });
+  res.end(gzip ? zlib.gzipSync(json, { level: 4 }) : json);
 }
 
 async function readJson(req, limit = 2_000_000) {
@@ -245,6 +276,8 @@ const routes = {
         llmProvedor: engine.llm.provider,
         ingeridoEm: engine.collection.metadata.ingested_at,
         banco: 'SQLite (node:sqlite) + FTS5',
+        // Base real do Maná no ar (null = dados simulados).
+        mana: (() => { const b = baseAtiva(); return b?.fonte === 'mana' ? { arquivo: b.arquivo, importadoEm: b.importado_em, projetos: b.projetos } : null; })(),
       },
       catalogo: {
         ...engine.repo.taxonomy(),
@@ -380,9 +413,15 @@ const routes = {
 
   'GET /api/metricas': () => audit.metrics(),
 
+  // V0.0.4: com a base do Maná são dezenas de milhares de documentos; o filtro roda aqui e volta no máximo "limite"
+  // linhas ({ total, itens }), em vez de mandar a lista inteira (7 MB) para o navegador filtrar.
   'GET /api/documentos': (req, url) => {
     const user = engine.user(url.searchParams.get('userId'));
-    return allowedDocs(user).map(({ meta }) => ({
+    const termos = normalize(url.searchParams.get('q') ?? '').split(' ').filter(Boolean);
+    const limite = Math.min(500, Math.max(1, Number(url.searchParams.get('limite')) || 200));
+    const docs = allowedDocs(user).filter(({ meta }) => !termos.length
+      || termos.every((t) => normalize(`${meta.documento_titulo ?? ''} ${meta.titulo ?? ''} ${meta.cliente ?? ''} ${meta.projeto_id} ${meta.tipo_documental} ${String(meta.tipo_documental).replace(/_/g, ' ')} ${meta.arquivo ?? ''}`).includes(t)));
+    const itens = docs.slice(0, limite).map(({ meta }) => ({
       id: meta.id,
       projeto_id: meta.projeto_id,
       cliente: meta.cliente,
@@ -396,6 +435,7 @@ const routes = {
       status: meta.status_proposta,
       arquivo: meta.arquivo,
     }));
+    return { total: docs.length, itens };
   },
 
   'GET /api/documento': (req, url) => {
@@ -421,7 +461,7 @@ const routes = {
     rotulos: { areas: AREAS, tipos: TIPOS, status: STATUS, resultados: RESULTADOS, prioridades: PRIORIDADES },
     maxImagens: MAX_IMAGENS,
     maxImagensTicket: MAX_IMAGENS_TICKET,
-    hospedagemImagens: hospedagem?.nome ?? null,
+    hospedagemImagens: hospedagem()?.nome ?? null,
     analiseImagens: typeof engine.llm.describeFeedback === 'function',
     tickets: qualidade.tickets(),
     execucao: qualidade.execucao(v),
@@ -450,8 +490,8 @@ const routes = {
       }
     };
     const hospedar = async () => {
-      if (!hospedagem) return [];
-      try { return await hospedarTodas(hospedagem, imagens, 'novo'); } catch (err) { avisoHospedagem = `As imagens não foram guardadas (${err.message}). Anexe de novo editando o ticket.`; return []; }
+      if (!hospedagem()) return [];
+      try { return await hospedarTodas(hospedagem(), imagens, 'novo'); } catch (err) { avisoHospedagem = `As imagens não foram guardadas (${err.message}). Anexe de novo editando o ticket.`; return []; }
     };
     const [, anexos] = imagens.length ? await Promise.all([analisar(), hospedar()]) : [null, []];
     const descricaoImagens = analise ? [...analise.imagens, analise.problema && `Problema identificado pela IA: ${analise.problema}`].filter(Boolean) : aviso ? [aviso] : [];
@@ -474,11 +514,11 @@ const routes = {
     const novas = invalido(() => lerImagens(b.imagens));
     if (!Array.isArray(novas) || typeof novas[0] === 'number') return novas;
     const remover = Array.isArray(b.remover) ? b.remover.map(String) : [];
-    if (novas.length && !hospedagem) return [400, { erro: 'O envio de imagens está desligado neste ambiente (falta IMGBB_API_KEY).' }];
+    if (novas.length && !hospedagem()) return [400, { erro: 'O envio de imagens está desligado neste ambiente.' }];
     if ((t.imagens ?? []).filter((i) => !remover.includes(i.url)).length + novas.length > MAX_IMAGENS_TICKET) return [400, { erro: `No máximo ${MAX_IMAGENS_TICKET} imagens por ticket.` }];
     let imagensNovas = [];
     if (novas.length) {
-      try { imagensNovas = await hospedarTodas(hospedagem, novas, t.codigo); } catch (err) { return [502, { erro: `Não foi possível guardar a imagem (${err.message}). Nada foi alterado.` }]; }
+      try { imagensNovas = await hospedarTodas(hospedagem(), novas, t.codigo); } catch (err) { return [502, { erro: `Não foi possível guardar a imagem (${err.message}). Nada foi alterado.` }]; }
     }
     const campos = Object.fromEntries(['status', 'prioridade', 'titulo', 'texto', 'area', 'tipo', 'proposta'].filter((k) => b[k] !== undefined).map((k) => [k, b[k]]));
     const r = invalido(() => qualidade.editar(t.codigo, { ...campos, autor: b.autor, nota: b.nota, versao: VERSAO, imagensNovas, remover }));
@@ -499,11 +539,11 @@ const routes = {
     // Evidências (capturas) de Falhou/Bloqueado vão para o ImgBB e ficam anexadas ao ticket do cenário.
     const imgs = b.resultado === 'ok' ? [] : invalido(() => lerImagens(b.imagens));
     if (!Array.isArray(imgs) || typeof imgs[0] === 'number') return imgs;
-    if (imgs.length && !hospedagem) return [400, { erro: 'O envio de imagens está desligado neste ambiente (falta IMGBB_API_KEY).' }];
+    if (imgs.length && !hospedagem()) return [400, { erro: 'O envio de imagens está desligado neste ambiente.' }];
     if (b.resultado !== 'ok' && !String(b.comentario ?? '').trim()) return [400, { erro: 'Conte o que aconteceu de diferente do esperado.' }];
     let imagens = [];
     if (imgs.length) {
-      try { imagens = await hospedarTodas(hospedagem, imgs, String(b.cenario ?? 'roteiro')); } catch (err) { return [502, { erro: `Não foi possível guardar a imagem (${err.message}). O resultado não foi salvo; tente de novo.` }]; }
+      try { imagens = await hospedarTodas(hospedagem(), imgs, String(b.cenario ?? 'roteiro')); } catch (err) { return [502, { erro: `Não foi possível guardar a imagem (${err.message}). O resultado não foi salvo; tente de novo.` }]; }
     }
     const r = invalido(() => qualidade.registrar({ versao: VERSAO, cenario: b.cenario, analista: b.analista, resultado: b.resultado, comentario: b.comentario, imagens }));
     if (Array.isArray(r)) return r;
@@ -517,6 +557,83 @@ const routes = {
     if (versao !== TERMO_VERSAO) return [409, { erro: 'O termo foi atualizado. Recarregue a página.' }];
     aceitarTermo(engine.user(userId));
     return { versao: TERMO_VERSAO, aceito: true };
+  },
+
+
+  // ---------- Base do Maná (planilha do IBISA) ----------
+  // Qual base está no ar: dados simulados ou a foto do Maná (sem números de valores nem nomes).
+  'GET /api/base': () => {
+    const b = baseAtiva();
+    return b?.fonte === 'mana' ? { fonte: 'mana', arquivo: b.arquivo, importadoEm: b.importado_em, projetos: b.projetos } : { fonte: 'simulada' };
+  },
+
+  // Segmento por conta: o gestor baixa as contas da última importação (com o segmento que o Radar deduziu),
+  // corrige o que precisar e envia de volta. Vale a partir da próxima importação.
+  'GET /api/admin/contas-mana': (req, url) => {
+    const negado = podeImportar(req, url);
+    if (negado) return negado;
+    const csv = contasCsv();
+    if (!csv) return [404, { erro: 'Importe a planilha do Maná antes de baixar as contas.' }];
+    audit.logEvent({ tipo: 'baixar_contas_mana', usuario: url.searchParams.get('userId') });
+    return { __arquivo: { nome: 'contas-mana-segmentos.csv', mime: 'text/csv; charset=utf-8', buffer: Buffer.from(csv) } };
+  },
+  'POST /api/admin/segmentos-conta': async (req, url) => {
+    const negado = podeImportar(req, url);
+    if (negado) return negado;
+    let tam = 0;
+    const partes = [];
+    for await (const c of req) {
+      tam += c.length;
+      if (tam > 2 * 1024 * 1024) return [413, { erro: 'Arquivo maior que 2 MB.' }];
+      partes.push(c);
+    }
+    const { mapa, desconhecidos } = lerSegmentosCsv(Buffer.concat(partes).toString('utf8'));
+    if (!Object.keys(mapa).length) return [400, { erro: 'Nenhuma linha "account_id;segmento" com segmento válido no arquivo.', desconhecidos }];
+    const total = { ...lerCurados(), ...mapa };
+    gravarCurados(total);
+    audit.logEvent({ tipo: 'segmentos_conta', contas: Object.keys(mapa).length, usuario: url.searchParams.get('userId') });
+    return { contas: Object.keys(mapa).length, total: Object.keys(total).length, desconhecidos };
+  },
+
+  // Importação (substitui a base). O corpo é o próprio .xlsx. Só gestor e, se RADAR_ADMINS estiver definido,
+  // só os e-mails da lista (o login corporativo do App Service informa quem é a pessoa no cabeçalho).
+  'POST /api/admin/importar-mana': async (req, url) => {
+    const user = engine.user(url.searchParams.get('userId'));
+    const negado = podeImportar(req, url);
+    if (negado) return negado;
+    const quem = String(req.headers['x-ms-client-principal-name'] ?? '').toLowerCase();
+    if (importando) return [409, { erro: 'Já há uma importação em andamento. Aguarde terminar.' }];
+    importando = true;
+    try {
+      const partes = [];
+      let tam = 0;
+      for await (const c of req) {
+        tam += c.length;
+        if (tam > MAX_PLANILHA_BYTES) return [413, { erro: `Arquivo maior que ${MAX_PLANILHA_BYTES / 1024 / 1024} MB.` }];
+        partes.push(c);
+      }
+      const nome = url.searchParams.get('nome') || 'radar_mvp_mana.xlsx';
+      if (!/\.xlsx$/i.test(nome)) return [400, { erro: 'Envie a planilha .xlsx do Maná.' }];
+      let r;
+      try {
+        r = importarMana(Buffer.concat(partes), {
+          nomeArquivo: nome, usuario: quem || user.id,
+          aoTrocar: (fase) => {
+            if (fase === 'fechar') return engine.repo.close();
+            engine.repo = new Repo(DB_PATH);
+            uploads.repo = engine.repo;
+            engine.llm = createLLM(process.env, { baseReal: true });
+            engine.reload();
+          },
+        });
+      } catch (err) {
+        return [400, { erro: err.message }];
+      }
+      audit.logEvent({ tipo: 'importar_mana', arquivo: r.arquivo, linhas: r.linhas, projetos: r.projetos, segundos: r.segundos, usuario: user.id, quem: quem || undefined });
+      return r;
+    } finally {
+      importando = false;
+    }
   },
 
   // ---------- UC02: upload, processamento e revisão ----------
@@ -686,29 +803,12 @@ const routes = {
   'GET /api/insights': (req, url) => engine.repo.insights(engine.user(url.searchParams.get('userId'))),
 
   // Insights por lente (discovery r3): Negócio, Técnica, Pipeline, Pré-venda e Curadoria.
-  'GET /api/painel': (req, url) => painelPara(engine.user(url.searchParams.get('userId')), {
+  'GET /api/painel': (req, url) => painelParaTela(engine.user(url.searchParams.get('userId')), {
     segmento: url.searchParams.get('segmento') || null,
     area: url.searchParams.get('area') || null,
     desde: url.searchParams.get('desde') || null,
     fy: url.searchParams.get('fy') || null, // CR-078: ano fiscal (abril a março), ex.: FY26
   }),
-
-  // CR-079: as 5 notícias mais relevantes para nós no setor filtrado, com o porquê (só sobre o que o usuário pode ver).
-  'GET /api/sinais': (req, url) => {
-    const user = engine.user(url.searchParams.get('userId'));
-    const projetos = engine.tools.visible(user).itens.map((p) => ({ id: p.id, cliente: p.cliente, segmento: p.segmento, status_proposta: p.status_proposta, tecnologias: p.tecnologias, dono: p.dono }));
-    return { itens: sinais.relevantes(projetos, { segmento: url.searchParams.get('segmento') || null }), saude: sinais.saude(), podeColetar: can(user, 'marcarTeste') };
-  },
-
-  // Coleta manual (gestor): útil logo depois de configurar as fontes.
-  'POST /api/sinais/coletar': async (req) => {
-    const { userId } = await readJson(req, 2_000);
-    const user = engine.user(userId);
-    if (!can(user, 'marcarTeste')) return [403, { erro: 'Só o gestor pode disparar a coleta de sinais.' }];
-    const r = await sinais.coletar(vocabSinais());
-    audit.logEvent({ tipo: 'sinais_coleta', fontes: r.fontes, novos: r.novos, falhas: r.falhas.length, usuario: user.id });
-    return r;
-  },
 
   'POST /api/projeto/teste': async (req) => {
     const b = await readJson(req, 10_000);
@@ -722,8 +822,11 @@ const routes = {
 };
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+  // "//insights-novo" (barra dupla colada no endereço) viraria nome de servidor no new URL: junta as barras do início.
+  const url = new URL(String(req.url).replace(/^\/{2,}/, '/'), `http://${req.headers.host}`);
   const handler = routes[`${req.method} ${url.pathname}`];
+  // Gravações que mudam a base (projetos, documentos, envios aprovados, importação) limpam o cache do painel.
+  if (req.method !== 'GET' && /^\/api\/(projeto|projetos|documento|upload\/confirmar|admin\/)/.test(url.pathname)) { cachePainel.clear(); engine.repo.limparCacheProjetos?.(); }
   try {
     if (req.method === 'POST' && url.pathname === '/api/login') {
       const { usuario, senha } = await readJson(req, 10_000);
@@ -761,6 +864,7 @@ const server = http.createServer(async (req, res) => {
     if (handler) {
       const out = await handler(req, url);
       // Handlers devolvem o corpo (200) ou [status, corpo].
+      if (out?.__arquivo) return sendFile(res, out.__arquivo);
       return Array.isArray(out) && typeof out[0] === 'number' ? send(res, out[0], out[1]) : send(res, 200, out);
     }
     if (req.method !== 'GET') return send(res, 404, { erro: 'Rota não encontrada' });

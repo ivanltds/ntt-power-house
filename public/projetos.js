@@ -55,7 +55,7 @@ export function initProjects() {
   $('#proj-q').oninput = (e) => { view.filtros.q = e.target.value; view.pagina = 1; debounce(); };
   // Atalho vindo dos Insights: abre a exploração já filtrada.
   // CR-041: os filtros vindos de fora (chat, Insights, tags do card) entram antes da busca e aparecem nos controles e nos chips.
-  document.addEventListener('radar:filtrar', (e) => { reset(); Object.assign(view.filtros, e.detail); renderStaticFilters(); search(); });
+  document.addEventListener('radar:filtrar', (e) => { reset(); Object.assign(view.filtros, e.detail); $('#proj-q').value = view.filtros.q ?? ''; renderStaticFilters(); search(); });
 }
 
 function reset() {
@@ -181,7 +181,8 @@ function renderResults(r) {
         ${pode('cadastrarProjeto') ? `<button type="button" class="chip-btn" data-empty="novo">${icon('plus', { size: 14 })}Cadastrar projeto</button>` : ''}</div></div>`;
   $$('[data-empty]', $('#proj-list')).forEach((b) => (b.onclick = () => {
     if (b.dataset.empty === 'limpar') { const q = view.filtros.q; reset(); view.filtros.q = q; $('#proj-q').value = q; search(); }
-    if (b.dataset.empty === 'perguntar') { openTab('busca'); $('#query').value = view.filtros.q; $('#ask').requestSubmit(); }
+    // CR-020: a pergunta vai para uma conversa nova, não para a que estava aberta.
+    if (b.dataset.empty === 'perguntar') document.dispatchEvent(new CustomEvent('radar:nova-conversa', { detail: { pergunta: view.filtros.q, enviar: true } }));
     if (b.dataset.empty === 'novo') openProjectForm();
   }));
   // Contador de arquivos aguardando aprovação em cada projeto (a aba Enviar saiu; a pendência aparece no card).
@@ -590,13 +591,18 @@ export async function openProject(id) {
   };
   $('#pd-upload').onclick = upload;
   $('#pd-upload-2')?.addEventListener('click', upload);
-  // CR-077: "Perguntar" leva à conversa da própria ficha, com o foco fixo no projeto (sem sair da ficha).
+  // CR-077: a ficha tem a própria conversa, com o foco fixo no projeto.
   montarConversaFicha($('#pd-conv-body'), p, { fecharFicha: close });
   $('#pd-contato')?.addEventListener('click', async () => {
     await copyText(`Oi, ${p.dono}! Vi no Radar o projeto "${p.titulo}" (${p.cliente}). Estou preparando uma proposta parecida e queria entender como foi: por que ganhamos ou perdemos, o que pesou no preço e o que doeu entre vender e entregar. Podemos conversar 15 minutos?`);
     toast('Mensagem copiada: cole no Teams ou no e-mail');
   });
-  $('#pd-ask').onclick = () => { const s = $('#pd-conv'); s.open = true; s.scrollIntoView({ block: 'start', behavior: 'smooth' }); setTimeout(() => $('#pd-conv textarea')?.focus(), 300); };
+  // CR-016: "Perguntar" fecha a ficha e abre uma conversa nova em Perguntar, com o projeto em foco e o título e o
+  // cliente já escritos na caixa (a conversa dentro da ficha continua disponível em "Conversar sobre este projeto").
+  $('#pd-ask').onclick = () => {
+    close();
+    document.dispatchEvent(new CustomEvent('radar:nova-conversa', { detail: { foco: { id: p.id, cliente: p.cliente, titulo: p.titulo, descricao: p.objetivo ?? '' }, pergunta: `${p.titulo} (${p.cliente}): ` } }));
+  };
   if (!$('#project-dialog').open) $('#project-dialog').showModal();
 }
 

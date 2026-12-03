@@ -61,6 +61,7 @@ function paraProjetos(f = {}) {
   if (f.tecnologias?.length) { out.tecnologias = [...f.tecnologias]; out.modoTecnologias = 'qualquer'; }
   if (f.servicos?.length) { out.servicos = [...f.servicos]; out.modoServicos = 'qualquer'; }
   if (f.cliente) out.cliente = f.cliente;
+  if (f.texto) { out.q = f.texto; out.modoTexto = 'todas'; } // tema da pergunta: mesma busca da caixa de Projetos
   if (f.anoDe) out.dataDe = `${f.anoDe}-01-01`;
   if (f.anoAte) out.dataAte = `${f.anoAte}-12-31`;
   return out;
@@ -69,9 +70,12 @@ const POR_CAMPO = {
   segmento: (v) => ({ segmentos: [v] }), status: (v) => ({ status: [v] }), tecnologia: (v) => ({ tecnologias: [v], modoTecnologias: 'qualquer' }),
   servico: (v) => ({ servicos: [v], modoServicos: 'qualquer' }), cliente: (v) => ({ cliente: v }), ano: (v) => ({ dataDe: `${v}-01-01`, dataAte: `${v}-12-31` }),
 };
-function abrirProjetos(filtros) {
+// painel: abre também o painel de filtros, para mostrar o que veio marcado (CR-003, "Abrir em Projetos" da listagem).
+// No celular o painel cobre a lista, então lá ficam só as etiquetas dos filtros acima dos cards.
+function abrirProjetos(filtros, { painel = false } = {}) {
   openTab('projetos');
   document.dispatchEvent(new CustomEvent('radar:filtrar', { detail: filtros }));
+  if (painel && !matchMedia('(max-width: 720px)').matches) document.getElementById('proj-filters')?.classList.remove('hidden');
 }
 
 // ---------- Blocos ----------
@@ -171,6 +175,12 @@ function anexo(d) {
     const ev = (d.evidencias ?? []).map((e) => `<details class="fonte-det"><summary>${icon('paperclip', { size: 13 })}<span>Fonte: ${esc(e.arquivo)}</span><span class="fonte-ver">ver trecho</span>${icon('chevronDown', { size: 13 })}</summary><blockquote class="fonte-ajuda">${esc(e.trecho)}</blockquote></details>`).join('');
     return ev;
   }
+  // CR-010: vários arquivos lidos de uma vez, um cartão para cada; as ações ficam uma vez só, no fim.
+  if (d.arquivos?.length > 1) {
+    const acoes = anexo({ ...d, arquivos: null, anexo: null, resumo: null, soAcoes: true });
+    return `${d.arquivos.map((x) => anexo({ ...d, arquivos: null, anexo: x.anexo, resumo: x.resumo, acoes: [] })).join('')}${acoes}`;
+  }
+  if (d.soAcoes) return acoesDoAnexo(d);
   const r = d.resumo ?? {};
   const fatos = [
     r.tipo ? `<span title="Tipo de documento">${icon('file', { size: 14 })}${esc(r.tipo)}</span>` : '',
@@ -185,7 +195,11 @@ function anexo(d) {
     ${r.pontos?.length ? `<h5>Pontos principais</h5><ul>${r.pontos.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
     ${r.tecnologias?.length ? `<div class="tec-tags"><span class="muted small">Tecnologias:</span>${r.tecnologias.map((t) => `<span class="tec-tag">${esc(t)}</span>`).join('')}</div>` : ''}
   </div>
-  <div class="resp-acoes">${(d.acoes ?? []).map((a) => (a.acao === 'perguntar'
+  ${acoesDoAnexo(d)}`;
+}
+function acoesDoAnexo(d) {
+  if (!d.acoes?.length) return '';
+  return `<div class="resp-acoes">${d.acoes.map((a) => (a.acao === 'perguntar'
     ? `<button type="button" class="chip-btn" data-perguntar="${esc(a.pergunta)}">${icon(a.icone, { size: 14 })}${esc(a.rotulo)}</button>`
     : `<button type="button" class="chip-btn" data-acao-anexo="${esc(a.acao)}">${icon(a.icone, { size: 14 })}${esc(a.rotulo)}</button>`)).join('')}</div>`;
 }
@@ -267,7 +281,7 @@ export function bindTyped(container, { ask, ajuda: abrirAjuda, feedback, anexar,
     el.onclick = abrir;
     if (el.tagName === 'TR') el.onkeydown = (e) => e.key === 'Enter' && abrir(e);
   });
-  $$('[data-abrir-projetos], [data-filtro]', container).forEach((b) => (b.onclick = () => abrirProjetos(JSON.parse(b.dataset.abrirProjetos ?? b.dataset.filtro))));
+  $$('[data-abrir-projetos], [data-filtro]', container).forEach((b) => (b.onclick = () => abrirProjetos(JSON.parse(b.dataset.abrirProjetos ?? b.dataset.filtro), { painel: 'abrirProjetos' in b.dataset })));
   $$('[data-perguntar]', container).forEach((b) => (b.onclick = () => ask(b.dataset.perguntar)));
   $$('[data-onepage]', container).forEach((b) => (b.onclick = () => openOnePage(b.dataset.onepage)));
   $$('[data-deck]', container).forEach((b) => (b.onclick = () => openApresentacao({ dados: JSON.parse(b.dataset.deck) })));

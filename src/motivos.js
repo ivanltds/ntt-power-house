@@ -5,6 +5,8 @@
 import { normalize } from './text.js';
 
 export const MOTIVOS_PERDA = {
+  // Base do Maná: "Commercial Proposal" (src/taxonomia-mana.js). Vem antes de "preço", que também casaria.
+  comercial: ['Proposta comercial (preço e condições)', /\bproposta comercial preco e condicoes\b/],
   preco: ['Preço acima do mercado', /\b(preco|caro|cara|custo|orcamento|desconto|valor (alto|acima)|mais barat\w*|precific\w*)\b/],
   escopo: ['Escopo maior que a necessidade', /\b(escopo (maior|grande|amplo|demais)|mais simples|superdimension\w*|complex\w* demais|enxut\w*)\b/],
   concorrente: ['Concorrente', /\b(concorr\w*|outro fornecedor|competid\w*|incumbente)\b/],
@@ -12,6 +14,8 @@ export const MOTIVOS_PERDA = {
   prazo: ['Prazo', /\b(prazo|cronograma|demor\w*|urgenc\w*|tempo de entrega)\b/],
   capacidade: ['Capacidade técnica', /\b(capacidade tecnica|sem experiencia|falta de (referencia|experiencia|case)|equipe (pequena|insuficiente)|competencia)\b/],
   desistencia: ['Cliente desistiu', /\b(desist\w*|congel\w*|suspens\w*|adiad\w*|cancel\w*|sem orcamento)\b/],
+  // Base do Maná: "Others".
+  outros: ['Outros (não especificado)', /\boutros nao especificado\b/],
 };
 
 export const MOTIVOS_GANHO = {
