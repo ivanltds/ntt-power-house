@@ -91,6 +91,7 @@ Variáveis aceitas, todas opcionais (no `.env` ou na linha de comando):
 | `RADAR_RELATORIO_VALORES` | `1` inclui valores e margens no resumo de insights do agente. Sem ela, o agente lê como usuário sem valores e sem confidenciais | desligado |
 | `RADAR_DATA_DIR` | Pasta do banco, índice, conversas e uploads | `data/` |
 | `RADAR_LOGIN_USER`, `RADAR_LOGIN_PASS`, `RADAR_LOGIN_SECRET` | Exigem login na tela. Sem elas, não há login | sem login |
+| `RADAR_SO_DADOS_SIMULADOS=1` | Ambiente só de demonstração (ex.: AWS): esconde e bloqueia a importação da base do Maná | desligado |
 
 ### Passo 4. Subir o servidor
 

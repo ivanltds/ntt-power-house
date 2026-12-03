@@ -74,7 +74,11 @@ let importando = false;
 
 // Quem pode importar a base e mexer nos segmentos por conta: gestor e, se RADAR_ADMINS estiver definido,
 // só os e-mails da lista (o login corporativo do App Service informa quem é a pessoa no cabeçalho).
+// Ambiente só de demonstração (ex.: o servidor da AWS, com IA DeepSeek): a base real do Maná nunca entra.
+const SO_DADOS_SIMULADOS = process.env.RADAR_SO_DADOS_SIMULADOS === '1';
+
 function podeImportar(req, url) {
+  if (SO_DADOS_SIMULADOS) return [403, { erro: 'Este ambiente é só de demonstração, com dados simulados: a base do Maná não pode ser importada aqui.' }];
   const user = engine.user(url.searchParams.get('userId'));
   if (!can(user, 'importarBase')) return [403, { erro: PROIBIDO.importarBase }];
   const admins = String(process.env.RADAR_ADMINS ?? '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -265,7 +269,7 @@ const routes = {
     const user = engine.user(url.searchParams.get('userId'));
     const docs = [...engine.docs.values()];
     return {
-      usuarios: engine.users.map((u) => ({ ...u, pode: capabilities(u) })),
+      usuarios: engine.users.map((u) => ({ ...u, pode: { ...capabilities(u), ...(SO_DADOS_SIMULADOS ? { importarBase: false } : {}) } })),
       oportunidades: engine.opportunities,
       base: {
         projetos: new Set(docs.map((d) => d.meta.projeto_id)).size,
