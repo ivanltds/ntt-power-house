@@ -12,6 +12,11 @@ export const SEGMENTS = {
   'Setor Público': ['governo', 'setor publico', 'secretaria', 'prefeitura', 'autarquia'],
   'Logística': ['logistica', 'transportadora', 'frota', 'armazem', 'fretes', 'frete', 'last mile'],
   'Manufatura': ['industria', 'manufatura', 'fabrica', 'chao de fabrica', 'producao industrial'],
+  // Acrescentados com o perfil da base do Maná (src/taxonomia-mana.js).
+  'Bens de Consumo': ['bens de consumo', 'cosmeticos', 'bebidas', 'higiene pessoal', 'cervejaria'],
+  'Óleo, Gás e Mineração': ['petroleo', 'oleo e gas', 'mineracao', 'mineradora', 'combustiveis'],
+  'Educação': ['educacao', 'universidade', 'faculdade', 'ensino superior'],
+  'Tecnologia e Consultoria': ['empresa de tecnologia', 'consultoria de ti', 'servicos de ti'],
 };
 
 export const TECHNOLOGIES = {
@@ -30,6 +35,8 @@ export const TECHNOLOGIES = {
   'Kubernetes': ['kubernetes', 'k8s', 'aks', 'eks', 'containers'],
   'ServiceNow': ['servicenow', 'itsm'],
   'RPA': ['rpa', 'uipath', 'automacao robotica'],
+  'Microsoft Dynamics': ['dynamics 365', 'ms dynamics', 'microsoft dynamics'],
+  'Power Platform': ['power platform', 'power apps', 'power automate'],
 };
 
 export const SERVICES = {
@@ -44,6 +51,15 @@ export const SERVICES = {
   'Automação de Processos': ['rpa', 'automacao', 'workflow', 'servicenow'],
   'Sustentação / AMS': ['sustentacao', 'ams', 'suporte', 'operacao assistida'],
   'Change Management': ['change management', 'gestao da mudanca', 'treinamento', 'adocao'],
+  // Acrescentados com o perfil da base do Maná (ofertas da NTT; src/taxonomia-mana.js).
+  'Qualidade de Software': ['qualidade de software', 'automacao de testes', 'testes automatizados', 'quality assurance'],
+  'Cibersegurança': ['ciberseguranca', 'seguranca cibernetica', 'cybersecurity', 'seguranca da informacao'],
+  'Experiência Digital': ['experiencia digital', 'experiencia do usuario', 'front end', 'frontend', 'ux ui'],
+  'Infraestrutura e Workplace': ['infraestrutura de ti', 'data center', 'workplace', 'service desk'],
+  'Desenvolvimento de Aplicações': ['desenvolvimento de aplicacoes', 'fabrica de software', 'novas funcionalidades', 'modernizacao de aplicacoes'],
+  'Business Process Services': ['business process', 'bpo', 'terceirizacao de processos'],
+  'Consultoria Estratégica': ['consultoria estrategica', 'estrategia de negocio', 'transformacao operacional', 'eficiencia operacional'],
+  'Alocação de Profissionais': ['alocacao de profissionais', 'alocacao de profissional', 'body shop', 'staff augmentation', 'rate card'],
 };
 
 // Sinônimos usados para expandir a consulta (aproxima a "busca por significado" do V0).

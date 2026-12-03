@@ -2,9 +2,107 @@
 
 export const NOTAS = [
   {
+    versao: 'V0.0.4',
+    data: '02/12/2026',
+    estado: 'Em andamento',
+    resumo: 'A base real do Maná entra no Radar (importada pela própria tela, só por quem pode), e as correções pedidas no roteiro de testes da V0.0.3: contagem e consolidado pelo tema, continuação que troca o segmento, comparação da resposta anterior, pergunta em etapas, arquivos na conversa, navegação para o chat e Insights com detalhe das manchetes e exportação em PDF. A V0.0.3 fica arquivada (roteiro e resultados só para consulta).',
+    itens: [
+      {
+        tipo: 'melhoria', status: 'feito', area: 'Base',
+        titulo: 'Base real do Maná',
+        antes: 'O Radar mostrava só dados simulados.',
+        depois: 'O gestor autorizado importa a planilha do Maná pelo menu ⋮ ("Importar base do Maná"), e ela substitui a base. O Radar guarda só o banco e o índice, nunca a planilha. Nomes de pessoas citados nas descrições, e-mails e telefones são removidos antes de gravar. Os títulos saem da descrição (não só do código OPP), os códigos de oferta viram serviços e produtos, os motivos de perda aparecem em português e o segmento é deduzido por conta, com uma lista para o gestor corrigir. A etiqueta "Maná · data" no alto lembra que é uma foto da base, de uso exclusivo do MVP Radar.',
+      },
+      {
+        tipo: 'melhoria', status: 'feito', area: 'Qualidade',
+        titulo: 'V0.0.3 arquivada e roteiro da V0.0.4 só com retestes',
+        antes: 'O roteiro e os resultados eram da V0.0.3.',
+        depois: 'A V0.0.3 fica arquivada, com o roteiro congelado (129 cenários). O roteiro da V0.0.4 tem a importação do Maná e um cenário de reteste para cada ticket da V0.0.3, escrito para a base real (sem citar projetos pelo nome).',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Qualidade',
+        titulo: 'Ticket validado pelo cenário errado',
+        antes: 'A numeração dos tickets recomeçou e o roteiro ainda guardava códigos de versões antigas: um cenário que passava validava um ticket de outro assunto com o mesmo código (seis tickets da V0.0.3 foram fechados assim).',
+        depois: 'Um ticket só é validado pelo próprio cenário ou por um cenário de reteste de uma versão seguinte. Os seis validados por engano voltaram para "Aberto", com uma nota no histórico explicando.',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Conversas', tickets: ['CR-019', 'CR-001'],
+        titulo: 'Contagem e consolidado respeitam o tema',
+        antes: '"Quantos projetos de churn temos?" respondia com o total da base, e o consolidado de "fraude em seguros" trazia todo o segmento de seguros.',
+        depois: 'Com tema na pergunta, a lista e a contagem filtram pelo texto, como a busca da tela de Projetos (os totais batem), e o texto diz o tema ("sobre “churn”"). "Abrir em Projetos" leva a mesma busca. Sem tema, o consolidado continua sendo a base inteira.',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Conversas', tickets: ['CR-017'],
+        titulo: '"E em varejo?" troca só o segmento',
+        antes: 'A continuação misturava segmentos (vinham projetos de seguros) ou perdia o tema.',
+        depois: 'O Radar mantém o tema da pergunta anterior, troca só o segmento, só traz projetos desse segmento e diz o que entendeu ("Entendi como projetos de churn em Varejo").',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Conversas', tickets: ['CR-004', 'CR-005'],
+        titulo: 'Comparar "os dois" e pergunta em etapas',
+        antes: '"Compare os dois" depois de uma lista virava pergunta de volta, e "liste os de varejo e compare os dois" vinha como resposta direta, sem as etapas.',
+        depois: '"Compare os dois" compara os primeiros projetos da resposta anterior. "Liste … e compare os dois" responde em etapas: a lista e a comparação, com as etapas no "i" da etiqueta e sem valores para quem não pode ver.',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Conversas', tickets: ['CR-018', 'CR-021'],
+        titulo: 'Projetos parecidos com o arquivo anexado',
+        antes: '"Buscar projetos parecidos" com um arquivo na conversa e "Comparar com a RFP anexada", na ficha, respondiam com uma pergunta de volta.',
+        depois: 'Os dois vão direto para a busca de parecidos usando o tema do arquivo ("Busquei na base projetos parecidos com o arquivo …"). RFP, edital e "comparar com o arquivo" são reconhecidos como pedidos sobre o arquivo.',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Conversas', tickets: ['CR-007', 'CR-020', 'CR-016'],
+        titulo: 'Conversa nova de verdade',
+        antes: '"Nova conversa" mantinha o foco e o arquivo da anterior; "Perguntar ao Radar sobre …" (busca sem resultado) continuava a conversa aberta; "Perguntar", na ficha, ficava na própria ficha.',
+        depois: '"Nova conversa" começa sem foco e sem arquivos. O atalho da busca sem resultado abre uma conversa nova e envia a pergunta. "Perguntar", na ficha, abre uma conversa nova em Perguntar com o projeto em foco e o título e o cliente já escritos.',
+      },
+      {
+        tipo: 'melhoria', status: 'feito', area: 'Conversas',
+        titulo: 'Marca de memória compacta',
+        antes: 'A marca "lembrando N perguntas" ocupava boa parte da caixa de pergunta.',
+        depois: 'A marca mostra só um ícone e o número; a explicação fica na dica, e o X continua começando do zero.',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Envio de arquivos', tickets: ['CR-006', 'CR-009', 'CR-010'],
+        titulo: 'Arquivos na conversa e na revisão',
+        antes: 'Imagem anexada no chat dava um aviso solto e a resposta "Não encontrei nenhum arquivo anexado"; a seção "Atualizar a ficha do projeto" não aparecia quando o projeto não estava entre os 100 primeiros; com dois arquivos, o Radar resumia só um.',
+        depois: 'O formato não aceito é avisado dentro da conversa, com a lista de formatos, e o arquivo nem fica anexado. A revisão busca o projeto de destino, e a seção de atualização aparece sempre que o arquivo traz dados diferentes. Com vários arquivos, cada um ganha o seu resumo.',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Projetos', tickets: ['CR-003'],
+        titulo: 'Filtro do chat visível em Projetos',
+        antes: '"Abrir em Projetos" aplicava o filtro, mas o painel de filtros não mostrava o que veio marcado.',
+        depois: 'O painel abre com os filtros da pergunta marcados (no celular, ficam as etiquetas acima da lista).',
+      },
+      {
+        tipo: 'melhoria', status: 'feito', area: 'Insights', tickets: ['CR-011'],
+        titulo: '"Ver os números" com destaque e gráficos',
+        antes: '"Ver os números" só rolava até o gráfico da página.',
+        depois: 'Abre um painel com o número grande (contando até o valor), a manchete, um gráfico grande (rosca com as partes e percentuais, medidor "x de y" ou barras) e o gráfico detalhado da visão, com atalhos para os projetos e para o gráfico na página.',
+      },
+      {
+        tipo: 'melhoria', status: 'feito', area: 'Insights', tickets: ['CR-014'],
+        titulo: 'Exportar a visão em PDF',
+        antes: 'Só dava para copiar o resumo em texto.',
+        depois: 'O botão "Exportar" tem "PDF" (a visão inteira, com cabeçalho, filtros, data, fonte e gráficos, pela janela de impressão) e "Copiar resumo".',
+      },
+      {
+        tipo: 'melhoria', status: 'feito', area: 'Insights', tickets: ['CR-012'],
+        titulo: 'Sinais do setor saem desta versão',
+        antes: 'O cartão de notícias do setor ficava vazio (as fontes ainda não foram definidas) e deixava a visão Negócio cheia.',
+        depois: 'O cartão e a coleta de notícias saíram. Voltam quando houver a lista de fontes.',
+      },
+      {
+        tipo: 'correcao', status: 'feito', area: 'Insights', tickets: ['CR-013', 'CR-015'],
+        titulo: 'Métricas do piloto e endereço antigo',
+        antes: 'A aba "Métricas do piloto" não levava até o conteúdo, e o endereço "//insights-novo" (barra dupla) abria outra tela.',
+        depois: 'Trocar de aba interna (ou vir pelo menu) leva até as abas, com o conteúdo logo abaixo. O endereço antigo, com uma ou duas barras, abre Insights nas visões.',
+      },
+    ],
+  },
+  {
     versao: 'V0.0.3',
     data: '23/11/2026',
-    estado: 'Em andamento',
+    estado: 'Arquivada',
     resumo: 'Os três casos de uso da Kelly no alinhamento executivo de 19/11 (cases, apresentação comercial e apoio à nova proposta) e as melhorias levantadas com a Qualidade de Propostas no mesmo dia: one page de case, apresentação de cases ganhos, conversa dentro da ficha do projeto, Insights no ano fiscal da NTT DATA com "Ganhamos × perdemos", sinais do setor e "com quem falar" em cada projeto parecido. A V0.0.2 fica arquivada (roteiro e resultados só para consulta).',
     itens: [
       {

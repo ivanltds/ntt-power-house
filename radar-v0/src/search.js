@@ -5,7 +5,7 @@ import { LocalVectorStore } from './vectorstore.js';
 import { HashingEmbedder } from './embedder.js';
 import { MockLLM } from './llm.js';
 import { TRUST_LABEL } from './corpus.js';
-import { SYNONYMS, STATUS_WEIGHT } from './lexicon.js';
+import { SYNONYMS, STATUS_WEIGHT, SEGMENTS } from './lexicon.js';
 import { normalize, tokenize, sentences } from './text.js';
 import { STORE_PATH, COLLECTION, PRICE_PATTERN, documentFrequency, documentVectors } from './ingest.js';
 import { Repo } from './db/repo.js';
@@ -21,8 +21,8 @@ import { onePageContent } from './export/onepage.js';
 import { casesParaApresentacao } from './export/index.js';
 import { responderPerdas } from './skills/perdas.js';
 import {
-  IntentTools, VOCAB, CAMPOS_FICHA, classificar, camposPedidos, agrupamentoPedido, temAssunto, filtrosValidos,
-  textoListagem, textoContagem, textoFicha, textoComparacao, referenciaAnterior, pedeResultados, textoResultados, textoFichas,
+  IntentTools, VOCAB, CAMPOS_FICHA, classificar, filtrosDaPergunta, camposPedidos, agrupamentoPedido, temAssunto, filtrosValidos,
+  textoListagem, textoContagem, temaDaPergunta, PEDE_INVENTARIO, textoFicha, textoComparacao, referenciaAnterior, pedeResultados, textoResultados, textoFichas,
 } from './intents.js';
 
 // Pesos iniciais do score (NB-02, RF19).
@@ -57,6 +57,8 @@ const FTS_LIMIT = 40;
 const FTS_BOOST = 0.25;
 // Roteamento (adendo 5): abaixo desta confiança a IA pode pedir esclarecimento; grau mínimo para achar um projeto pelo nome.
 const MIN_CONFIANCA = 0.45;
+// "compare os dois", "compara eles", "compare 1 e 3": referência aos projetos da resposta anterior (CR-004).
+const REF_COMPARAR = /\b(os dois|as duas|ambos|ambas|os tres|as tres|esses|essas|estes|estas|eles|elas|todos|todas|[1-5] e [1-5])\b/;
 const GRAU_PROJETO = 0.75;
 
 // Remove da resposta da IA as frases que citam projetos fora dos resultados exibidos.
@@ -124,6 +126,21 @@ export function sugerirBuscas(candidates, entities = {}) {
 // Saudação que veio junto com um pedido ("bom dia, liste…"): cumprimenta em meia frase antes da resposta (UC14.1).
 export const comPrefixo = (prefixo, resposta) => (prefixo && resposta && !String(resposta).startsWith(prefixo) ? `${prefixo}! ${resposta}` : resposta);
 
+// CR-017: continuação que só troca o segmento ("e em varejo?", "e no setor de seguros?", "e para telecom?").
+// Devolve { segmento, consulta } com o tema da pergunta anterior, ou null.
+export function trocaDeSegmento(query, history = []) {
+  const ultimo = history[history.length - 1];
+  if (!ultimo || !['buscar', undefined, null].includes(ultimo.intencao) || (ultimo.tipoResposta && ultimo.tipoResposta !== 'semelhantes')) return null;
+  const m = /^e\s+(?:(?:quanto|os|as|nos|nas|no|na|em|de|do|da|para|pra|projetos|propostas|cases|setor|segmento|ao|a|o)\s+)*(.+?)\s*\??$/.exec(normalize(query));
+  if (!m || m[1].split(' ').length > 3) return null;
+  const alvo = ` ${m[1]} `;
+  const segmento = Object.entries(SEGMENTS).find(([nome, termos]) => [normalize(nome), ...termos].some((t) => alvo.includes(` ${t} `)))?.[0];
+  if (!segmento) return null;
+  const tema = temaDaPergunta(ultimo.consulta ?? ultimo.pergunta ?? '');
+  if (!tema) return null;
+  return { segmento, consulta: `projetos de ${tema} em ${segmento}` };
+}
+
 export function semResultado(query, sugestoes) {
   const base = `Não encontrei nada relevante na base para "${query}".`;
   return sugestoes.length ? `${base} Buscas próximas que trazem resultado: ${sugestoes.map((s) => `"${s}"`).join(', ')}.`
@@ -185,7 +202,9 @@ export class RadarEngine {
 
   // history: turnos anteriores da conversa (memória — UC03.3 / UC03.14), do mais antigo ao mais recente.
   // anexos: arquivos lidos nesta conversa (UC15); indiceAnexos: busca nos trechos deles; pendentes: anexos ainda não enviados à base.
-  async search(query, { userId, opportunityId, history = [], anexos = [], indiceAnexos = null, pendentes = 0 } = {}) {
+  // forcarBusca: vai direto para a busca de parecidos, sem pré-roteamento nem roteador (o texto não é uma pergunta do
+  // usuário, e sim o tema de um arquivo; sem isso a IA podia ler o resumo como pedido ambíguo e perguntar de volta, CR-018).
+  async search(query, { userId, opportunityId, history = [], anexos = [], indiceAnexos = null, pendentes = 0, forcarBusca = false } = {}) {
     const t0 = Date.now();
     const user = this.user(userId);
     const opp = this.focus(opportunityId, user);
@@ -193,7 +212,7 @@ export class RadarEngine {
 
     // Adendo 6: pré-roteamento por regras. Saudação, agradecimento, dúvida de uso e pedidos sobre o arquivo anexado
     // são resolvidos sem a IA; "bom dia, liste…" cumprimenta e segue com o pedido.
-    const pre = preRotear(query, { anexos, pendentes });
+    const pre = forcarBusca ? null : preRotear(query, { anexos, pendentes });
     const prefixo = pre?.saudacao && (pre.resto || (pre.skill && pre.skill !== 'conversa')) ? pre.saudacao : null;
     if (pre?.resto) query = pre.resto;
     const ctxSkill = { original, user, opp, history, anexos, indiceAnexos, pendentes, prefixo };
@@ -201,6 +220,15 @@ export class RadarEngine {
 
     // UC03.2 / UC03.3 — interpretação da pergunta considerando o histórico da conversa.
     const u = await this.llm.understand({ query, history, opportunity: opp, anexos, pendentes });
+    // CR-017: "e em varejo?" depois de "projetos de churn em telecom" mantém o tema e troca só o segmento, que passa a
+    // ser filtro (nenhum projeto de outro segmento entra) e fica dito na resposta.
+    if (forcarBusca) Object.assign(u, { intencao: 'buscar', continuacao: false, opcoes: [] });
+    const troca = forcarBusca ? null : trocaDeSegmento(query, history);
+    let entendiComo = null;
+    if (troca) {
+      Object.assign(u, { intencao: 'buscar', continuacao: true, consulta: troca.consulta, segmentos: [troca.segmento] });
+      entendiComo = `Entendi como ${troca.consulta}.`;
+    }
     const entendimento = {
       intencao: u.intencao,
       confianca: u.confianca ?? 1,
@@ -211,7 +239,7 @@ export class RadarEngine {
     };
     const iaStatus = [u.ia];
     const base = { query: original, entendimento, oportunidade: opp, usuario: { id: user.id, nome: user.nome, perfil: user.perfil } };
-    const finish = (out) => ({ ...base, complementares: [], candidatosAvaliados: 0, poucasReferencias: false, ...out, resposta: comPrefixo(prefixo, out.resposta), ia: this.iaSummary(iaStatus), tempoMs: Date.now() - t0 });
+    const finish = (out) => ({ ...base, complementares: [], candidatosAvaliados: 0, poucasReferencias: false, ...out, resposta: comPrefixo(prefixo, entendiComo && out.resposta ? `${entendiComo} ${out.resposta}` : out.resposta), ia: this.iaSummary(iaStatus), tempoMs: Date.now() - t0 });
 
     // Skills do registro escolhidas pela IA (adendo 6).
     const pelaIA = { conversa: { skill: 'conversa', tipo: u.conversa ?? 'nao_entendi' }, fora_dominio: { skill: 'conversa', tipo: 'fora_escopo' }, ajuda: { skill: 'ajuda' } }[u.intencao]
@@ -236,7 +264,7 @@ export class RadarEngine {
 
     // Adendo 5: listagem, contagem, ficha, comparação, esclarecimento e perguntas compostas têm resposta própria.
     // Só "buscar" segue para a busca de projetos parecidos.
-    const roteada = await this.route(u, { query, history, user, finish, entendimento, iaStatus });
+    const roteada = forcarBusca ? null : await this.route(u, { query, history, user, finish, entendimento, iaStatus });
     if (roteada) return roteada;
     entendimento.intencao = 'buscar';
 
@@ -266,6 +294,7 @@ export class RadarEngine {
     hits.ids[0].forEach((id, i) => {
       const meta = hits.metadatas[0][i];
       if (opp?.projetoId && meta.projeto_id === opp.projetoId) return;
+      if (troca && meta.segmento !== troca.segmento) return;
       const pos = fts.get(id);
       const sim = (1 - hits.distances[0][i]) * (pos == null ? 1 : 1 + FTS_BOOST * (1 - pos / FTS_LIMIT));
       const entry = byProject.get(meta.projeto_id) ?? { meta, chunks: [] };
@@ -407,7 +436,7 @@ Com quem falar: ${[...new Set(pessoas)].join('; ')}. Pergunte como ganharam, o q
       if (!anexos.length) return this.runSkill({ skill: 'conversa', tipo: 'sem_anexo' }, { query, original, user, opp, history, anexos, indiceAnexos, pendentes, prefixo, t0, iaStatus, entendimento });
       if (d.acao === 'parecidos') {
         const consulta = consultaDoAnexo(anexos);
-        const r = await this.search(consulta, { userId: user.id, history: [] });
+        const r = await this.search(consulta, { userId: user.id, opportunityId: opp?.id, history: [], forcarBusca: true });
         const nome = anexos[anexos.length - 1].nome;
         return { ...r, query: original, entendimento: { ...r.entendimento, skill: 'anexo', consulta }, resposta: comPrefixo(prefixo, `Busquei na base projetos parecidos com o arquivo "${nome}".\n\n${r.resposta}`), tempoMs: Date.now() - t0 };
       }
@@ -488,10 +517,13 @@ Com quem falar: ${[...new Set(pessoas)].join('; ')}. Pergunte como ganharam, o q
     const ultimo = history[history.length - 1];
     let intencao = u.intencao;
     // Segunda opinião por regras: um pedido claro de listagem ou contagem não vira busca de parecidos.
-    if (intencao === 'buscar' && !u.continuacao) {
+    // Mesmo numa continuação, "consolidado", "liste" ou "quantos projetos" pedem inventário (CR-001).
+    if (intencao === 'buscar' && (!u.continuacao || /\b(consolidado|consolide|inventario|liste|listar|listagem|quant[oa]s (projetos|propostas|cases))\b/.test(norm))) {
       const r = classificar(query).intencao;
       if (['listar', 'agregar'].includes(r)) intencao = r;
     }
+    // Contagem sem agrupamento ("quantos projetos de churn temos?") é listagem com o total, não busca de parecidos.
+    if (intencao === 'agregar' && !u.agruparPor && !agrupamentoPedido(norm) && /\bquant[oa]s (projetos|propostas|cases)\b/.test(norm)) intencao = 'listar';
     const filtros = {
       segmentos: u.segmentos ?? [], tecnologias: u.tecnologias ?? [], servicos: u.servicos ?? [],
       status: u.filtros?.status ?? [], cliente: u.filtros?.cliente ?? '', anoDe: u.filtros?.anoDe ?? null, anoAte: u.filtros?.anoAte ?? null,
@@ -502,9 +534,17 @@ Com quem falar: ${[...new Set(pessoas)].join('; ')}. Pergunte como ganharam, o q
       return finish({ entidades: entendimento.entidades, semEvidencia: false, resultados: [], tipoResposta, ...out });
     };
 
+    // CR-005: "liste os projetos de varejo e compare os dois" resolvido em etapas pelo servidor, sem depender da IA
+    // escolher as ferramentas: lista (ou busca, se for um tema) e compara os primeiros.
+    const etapas = this.listarEComparar(query, { u, user, responder: (t, o) => { intencao = 'composta'; return responder(t, o); }, filtros });
+    if (etapas) return etapas;
+    // CR-004: "compare os dois" logo depois de uma resposta com projetos compara esses projetos, sem perguntar de volta.
+    const comparaAnterior = /\bcompar/.test(norm) && (ultimo?.mostrados?.length ?? 0) >= 2 && REF_COMPARAR.test(norm);
+    if (comparaAnterior) intencao = 'comparar';
+
     // UC03.22: esclarecer só com opções e nunca duas vezes seguidas.
     const opcoes = (u.opcoes ?? []).filter(Boolean);
-    if ((intencao === 'esclarecer' || ((u.confianca ?? 1) < MIN_CONFIANCA && intencao !== 'buscar')) && opcoes.length >= 2 && ultimo?.tipoResposta !== 'esclarecimento') {
+    if (!comparaAnterior && (intencao === 'esclarecer' || ((u.confianca ?? 1) < MIN_CONFIANCA && intencao !== 'buscar')) && opcoes.length >= 2 && ultimo?.tipoResposta !== 'esclarecimento') {
       return responder('esclarecimento', { resposta: 'Quero ter certeza de que entendi. Qual destas perguntas você quis fazer?', dados: { opcoes } });
     }
     if (intencao === 'esclarecer') intencao = classificar(query).intencao;
@@ -554,6 +594,12 @@ Com quem falar: ${[...new Set(pessoas)].join('; ')}. Pergunte como ganharam, o q
       intencao = 'buscar';
     }
 
+    // CR-019 / CR-001: pedido de inventário ou contagem com tema ("quantos projetos de churn", "consolidado de fraude em
+    // seguros") filtra pelo texto, como a busca da tela de Projetos, em vez de contar a base inteira. As tecnologias e os
+    // serviços que a IA deduziu do tema saem do filtro: o texto já os cobre, e a etiqueta do cadastro deixaria projetos de fora.
+    const tema = ['listar', 'agregar'].includes(intencao) && PEDE_INVENTARIO.test(norm) ? temaDaPergunta(query) : '';
+    if (tema) Object.assign(filtros, { texto: tema, tecnologias: [], servicos: [] });
+
     if (intencao === 'agregar') {
       const campo = u.agruparPor ?? agrupamentoPedido(norm) ?? 'segmento';
       // "Áreas" é ambíguo (segmento do cliente, prática NTT ou serviço): responde por um e oferece os outros.
@@ -565,12 +611,38 @@ Com quem falar: ${[...new Set(pessoas)].join('; ')}. Pergunte como ganharam, o q
     if (intencao === 'listar') {
       // Pedido por tema ("liste projetos de churn") é busca de parecidos, não inventário.
       const viaRegras = u.intencao !== 'listar' || !u.ia || u.ia.fallback;
-      if (!(viaRegras && temAssunto(query, filtros))) {
+      if (tema || !(viaRegras && temAssunto(query, filtros))) {
         const r = this.tools.listar(user, filtros);
         return responder('listagem', { resposta: textoListagem(r), dados: r, semEvidencia: r.total === 0 });
       }
     }
     return null;
+  }
+
+  // CR-005: pergunta composta "liste/mostre … e compare os dois (os três, eles, todos)". Devolve null se não for o caso.
+  listarEComparar(query, { u, user, responder, filtros }) {
+    const norm = normalize(query);
+    const m = /^(.*?)\s*(?:,\s*)?\b(?:e|e depois|depois)\s+(?:me\s+)?compar[ae]r?\s+(os dois|as duas|os tres|as tres|ambos|ambas|eles|elas|esses|essas|todos|todas)\b/.exec(norm);
+    if (!m || /\bP\d{3}\b/i.test(query)) return null;
+    const pedido = m[1];
+    const inventario = PEDE_INVENTARIO.test(pedido) || /\b(liste|listar|lista|listagem|mostre|traga|quais)\b/.test(pedido);
+    const tema = temaDaPergunta(pedido);
+    if (!inventario && !tema) return null;
+    const segPadded = ` ${pedido} `;
+    const segmentos = [...new Set([...(filtros.segmentos ?? []), ...Object.entries(SEGMENTS).filter(([, termos]) => termos.some((t) => segPadded.includes(` ${t} `))).map(([k]) => k)])];
+    const f = { ...filtros, ...filtrosDaPergunta(pedido), segmentos, tecnologias: [], servicos: [], ...(tema ? { texto: tema } : {}) };
+    const n = /\btres\b/.test(m[2]) ? 3 : /\b(eles|elas|esses|essas|todos|todas)\b/.test(m[2]) ? 4 : 2;
+    const lista = this.tools.listar(user, f);
+    const ids = lista.itens.slice(0, n).map((i) => i.projeto_id);
+    const passos = [{ ferramenta: 'listar_projetos', parametros: { filtros: f }, itens: lista.itens.length }];
+    const blocos = [{ tipo: 'listagem', ferramenta: 'listar_projetos', dados: lista }];
+    if (ids.length < 2) {
+      return responder('composta', { resposta: `${textoListagem(lista)} ${lista.total ? 'Só há um projeto, então não há o que comparar.' : ''}`.trim(), dados: { blocos }, ferramentas: passos, semEvidencia: !lista.total });
+    }
+    const fichas = ids.map((id) => this.tools.ficha(user, id, ['cliente', 'segmento', 'status_proposta', 'prazo_meses', 'valor', 'tecnologias', 'servicos', 'objetivo'])).filter(Boolean);
+    for (const fi of fichas) { blocos.push({ tipo: 'ficha', ferramenta: 'ficha_projeto', dados: { ficha: fi } }); passos.push({ ferramenta: 'ficha_projeto', parametros: { projeto_id: fi.projeto_id }, itens: 1 }); }
+    const corte = lista.total > ids.length ? ` Comparei os ${ids.length} mais recentes da lista.` : '';
+    return responder('composta', { resposta: `${textoListagem(lista)}${corte}\n\n${textoComparacao(fichas)}`, dados: { blocos }, ferramentas: passos });
   }
 
   // Projetos da resposta anterior: os mostrados nela ou, se era uma contagem, os que entraram na conta.

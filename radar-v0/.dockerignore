@@ -21,3 +21,8 @@ data/sinais.json
 data/sinais-fontes.json
 **/.env
 **/.env.*
+data/base.json
+data/contas-mana.json
+data/segmentos-por-conta.json
+**/*.novo
+**/*mana*.xlsx

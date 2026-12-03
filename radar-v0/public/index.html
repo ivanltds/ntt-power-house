@@ -17,6 +17,7 @@
       <button data-tab="insights" title="Insights da base"><i data-icon="chart"></i><span>Insights</span></button>
     </nav>
     <div class="context">
+      <span id="base-badge" class="tag tipo hidden"></span>
       <span id="ia-badge" class="tag warn hidden"></span>
       <div class="conta">
         <button id="conta-btn" class="conta-btn" aria-haspopup="true" aria-expanded="false" aria-controls="conta-pop" title="Perfil"><span class="conta-av" id="conta-av" aria-hidden="true"></span><span class="conta-txt"><b id="conta-nome"></b><small id="conta-perfil"></small></span><i data-icon="chevronDown" data-size="14"></i></button>
@@ -41,6 +42,7 @@
           <button type="button" role="menuitem" data-menu="docs"><i data-icon="files" data-size="16"></i>Todos os documentos</button>
           <button type="button" role="menuitem" data-menu="metricas"><i data-icon="gauge" data-size="16"></i>Métricas do piloto</button>
           <button type="button" role="menuitem" data-menu="atividades" class="hidden"><i data-icon="history" data-size="16"></i>Registro de atividades</button>
+          <button type="button" role="menuitem" data-menu="mana" class="hidden"><i data-icon="upload" data-size="16"></i>Importar base do Maná</button>
           <button type="button" role="menuitem" data-menu="sobre"><i data-icon="info" data-size="16"></i>Como usar o Radar</button>
           <button type="button" role="menuitem" data-menu="tecnico"><i data-icon="cpu" data-size="16"></i>Como o Radar funciona</button>
           <button type="button" role="menuitem" data-menu="sdlc"><i data-icon="layers" data-size="16"></i>Processo SDLC</button>
@@ -104,6 +106,7 @@
       </div>
       <div id="docs-view" class="hidden">
         <div class="toolbar"><div class="field-icon grow"><i data-icon="search" data-size="16"></i><input id="filter" type="search" aria-label="Filtrar documentos" placeholder="Filtrar por nome, cliente ou tipo"></div></div>
+        <p id="docs-total" class="muted small" aria-live="polite"></p>
         <table class="docs"><thead><tr><th>Documento</th><th>Projeto</th><th>Tipo</th><th title="Quanto a fonte é confiável: Oficial, Enviado, Interno, Informal ou Rascunho">Fonte</th></tr></thead><tbody id="docs"></tbody></table>
       </div>
       <div id="proj-view">

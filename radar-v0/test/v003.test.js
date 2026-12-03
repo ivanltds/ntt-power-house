@@ -1,5 +1,5 @@
 // V0.0.3 (adendo 7 e melhorias de 19/11): one page, apresentação de cases, conversa na ficha, ano fiscal,
-// ganhamos × perdemos, sinais do setor e "com quem falar".
+// ganhamos × perdemos e "com quem falar". (Os sinais do setor saíram na V0.0.4, CR-012.)
 import './setup.js';
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,6 @@ import { exportOnePage, exportApresentacao, casesParaApresentacao } from '../src
 import { pedeOnePage, pedeApresentacao, temaDoPedido } from '../src/skills/cases.js';
 import { fyDe, rotuloFY, montarPainel } from '../src/painel.js';
 import { sugerirMotivos } from '../src/motivos.js';
-import { SinaisStore, lerFeed, classificar } from '../src/sinais.js';
 import { ConversationStore } from '../src/conversations.js';
 
 let engine;
@@ -129,34 +128,6 @@ test('Insights no ano fiscal (abr–mar) e Ganhamos × perdemos (CR-078, R19-06)
   const fy25 = montarPainel(engine.repo, gestor(), { filtros: { fy: 'FY25' } });
   assert.ok(fy25.base.projetos < p.base.projetos);
   assert.deepEqual(sugerirMotivos('Perdemos por preço: o cliente precisava de algo mais simples').map((m) => m.motivo), ['preco', 'escopo']);
-});
-
-test('sinais do setor: lê RSS, classifica, isola falhas, expira em 90 dias e não guarda texto integral (CR-079)', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-sinais-'));
-  fs.writeFileSync(path.join(dir, 'sinais-fontes.json'), JSON.stringify([
-    { id: 'a', nome: 'Fonte A', url: 'https://a.exemplo/rss', dono: 'Time', motivo: 'teste' },
-    { id: 'b', nome: 'Fonte B', url: 'https://b.exemplo/rss', dono: 'Time', motivo: 'teste' },
-  ]));
-  const longo = 'x '.repeat(600);
-  const xml = `<rss><channel>
-    <item><title>Nova regulação antifraude em Seguros</title><link>https://a.exemplo/1</link><pubDate>Mon, 16 Nov 2026 10:00:00 GMT</pubDate><description><![CDATA[<p>Regra nova com Machine Learning ${longo}</p>]]></description></item>
-    <item><title>Energisul Distribuidora anuncia expansão</title><link>https://a.exemplo/2</link><pubDate>Tue, 17 Nov 2026 10:00:00 GMT</pubDate><description>Expansão</description></item>
-    <item><title>Notícia antiga</title><link>https://a.exemplo/3</link><pubDate>Mon, 01 Jun 2026 10:00:00 GMT</pubDate></item>
-  </channel></rss>`;
-  assert.equal(lerFeed(xml).length, 3);
-  const vocab = { segmentos: ['Seguros', 'Varejo'], tecnologias: ['Machine Learning', 'Azure'] };
-  assert.deepEqual(classificar(lerFeed(xml)[0], vocab).setores, ['Seguros']);
-  const store = new SinaisStore(dir);
-  const fetchFn = async (url) => (url.startsWith('https://a.') ? { ok: true, text: async () => xml } : { ok: false, status: 503 });
-  const r = await store.coletar(vocab, { fetchFn, hoje: new Date('2026-11-23T03:00:00Z') });
-  assert.equal(r.novos, 3);
-  assert.equal(r.falhas.length, 1, 'a fonte B falhou sem derrubar a A');
-  assert.equal(store.data.itens.length, 2, 'o item de junho passou de 90 dias');
-  assert.ok(store.data.itens.every((i) => i.resumo.length <= 280));
-  const projetos = engine.tools.visible(gestor()).itens.map((p) => ({ id: p.id, cliente: p.cliente, segmento: p.segmento, status_proposta: p.status_proposta, tecnologias: p.tecnologias, dono: p.dono }));
-  const rel = store.relevantes(projetos);
-  assert.equal(rel[0].relevancia.nivel, 'alta', 'notícia de cliente da carteira vem primeiro');
-  assert.deepEqual(store.relevantes(projetos, { segmento: 'Seguros' }).map((i) => i.titulo), ['Nova regulação antifraude em Seguros']);
 });
 
 test('por que perdemos: só perdidas, motivos agrupados, lição e com quem falar (CR-080)', async () => {

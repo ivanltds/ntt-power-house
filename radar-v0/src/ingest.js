@@ -161,11 +161,59 @@ export function documentVectors(embedder, docs) {
   return { docVectors, projectVectors };
 }
 
+// Acima deste número de projetos (ex.: base do Maná, ~20 mil), comparar todos com todos levaria horas:
+// a pré-seleção por índice invertido escolhe os candidatos mais próximos pelo conteúdo antes do cálculo completo.
+export const LIMITE_COMPARACAO_TOTAL = 1500;
+const CANDIDATOS = 40;
+const DIMENSOES_CANDIDATO = 12;
+
+function candidatosPorConteudo(list) {
+  const n = list.length;
+  const esp = list.map((p) => esparso(p.vector));
+  const dim = Math.max(1, ...esp.map((e) => (e.i.length ? e.i[e.i.length - 1] + 1 : 1)));
+  const tam = new Int32Array(dim);
+  for (const e of esp) for (const k of e.i) tam[k]++;
+  const ini = new Int32Array(dim + 1);
+  for (let k = 0; k < dim; k++) ini[k + 1] = ini[k] + tam[k];
+  const quem = new Int32Array(ini[dim]);
+  const peso = new Float32Array(ini[dim]);
+  const pos = ini.slice(0, dim);
+  esp.forEach((e, j) => { for (let t = 0; t < e.i.length; t++) { const k = e.i[t]; quem[pos[k]] = j; peso[pos[k]++] = e.v[t] / (e.n || 1); } });
+  const nota = new Float32Array(n);
+  const tocados = new Int32Array(n);
+  return esp.map((e, a) => {
+    let nt = 0;
+    // Só as dimensões mais pesadas do projeto: aproximação do cosseno que basta para escolher candidatos.
+    const ordem = Array.from(e.i.keys()).sort((x, y) => Math.abs(e.v[y]) - Math.abs(e.v[x])).slice(0, DIMENSOES_CANDIDATO);
+    for (const t of ordem) {
+      const k = e.i[t];
+      const va = e.v[t] / (e.n || 1);
+      for (let p = ini[k]; p < ini[k + 1]; p++) {
+        const j = quem[p];
+        if (nota[j] === 0) tocados[nt++] = j;
+        nota[j] += va * peso[p];
+      }
+    }
+    const melhores = [];
+    for (let x = 0; x < nt; x++) {
+      const j = tocados[x];
+      if (j !== a && (melhores.length < CANDIDATOS || nota[j] > melhores[melhores.length - 1][1])) {
+        melhores.push([j, nota[j]]);
+        melhores.sort((p, q) => q[1] - p[1]);
+        if (melhores.length > CANDIDATOS) melhores.pop();
+      }
+      nota[j] = 0;
+    }
+    return melhores.map(([j]) => list[j]);
+  });
+}
+
 export function relatedProjects(projectVectors) {
   const rows = [];
   const list = [...projectVectors.values()];
-  for (const a of list) {
-    const scored = list.filter((b) => b !== a).map((b) => {
+  const candidatos = list.length > LIMITE_COMPARACAO_TOTAL ? candidatosPorConteudo(list) : null;
+  for (const [ia, a] of list.entries()) {
+    const scored = (candidatos ? candidatos[ia] : list).filter((b) => b !== a).map((b) => {
       const tec = (a.meta.tecnologias ?? []).filter((t) => (b.meta.tecnologias ?? []).includes(t));
       const srv = (a.meta.servicos ?? []).filter((t) => (b.meta.servicos ?? []).includes(t));
       const seg = a.meta.segmento === b.meta.segmento;

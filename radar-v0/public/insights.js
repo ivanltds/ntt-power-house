@@ -23,12 +23,19 @@ function mostrar() {
 export function abrirInsights(aba = 'visoes') {
   localStorage.setItem(ABA_KEY, aba);
   openTab('insights');
+  irPara(aba);
+}
+
+// CR-013: ao trocar de aba interna (ou vir pelo menu), a tela vai até o começo do conteúdo aberto.
+function irPara(aba) {
+  const alvo = $('#tab-insights .ins-abas'); // as abas internas ficam no topo, com o conteúdo logo abaixo
+  requestAnimationFrame(() => alvo?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }));
 }
 
 export function initInsights() {
   onTab('insights', mostrar);
   onUserChange(() => $('#tab-insights').classList.contains('active') && mostrar());
-  $$('[data-ins-aba]').forEach((b) => (b.onclick = () => { localStorage.setItem(ABA_KEY, b.dataset.insAba); mostrar(); }));
+  $$('[data-ins-aba]').forEach((b) => (b.onclick = () => { localStorage.setItem(ABA_KEY, b.dataset.insAba); mostrar(); irPara(b.dataset.insAba); }));
 }
 
 // ---------- Métricas do piloto ----------

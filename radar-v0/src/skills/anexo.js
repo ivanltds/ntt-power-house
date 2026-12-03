@@ -5,7 +5,7 @@ import { normalize } from '../text.js';
 import { PERSONA } from './persona.js';
 
 // ---------- Reconhecimento por regras (só vale com arquivo anexado na conversa) ----------
-const REFERE_ARQUIVO = /\b(arquivo|documento|anexo|pdf|docx|pptx|planilha|apresentacao|isso|esse|este|desse|deste|nele|dele|ele)\b/;
+const REFERE_ARQUIVO = /\b(arquivo|documento|anexo|anexad[ao]|pdf|docx|pptx|planilha|apresentacao|rfp|rfi|edital|termo de referencia|briefing|isso|esse|este|esta|desse|deste|desta|nele|dele|dela|ele)\b/;
 const PARECIDOS_RE = /\b(parecid\w*|semelhant\w*|similar\w*|ja fizemos|ja fez|algo assim|algo parecido|igual a (esse|este)|na base|referencias?)\b/;
 const RESUMIR_RE = /^(leia|le|ler|resuma|resumir|resumo|analise|analisar|explique|explica|me (diga|fala|explica|conta)|do que se trata|sobre o que|o que (e|eh|tem|diz|fala)|veja|abra|interprete)\b|\b(leia|resuma|resumir|resumo do|do que se trata|sobre o que (e|eh|fala)|o que (e|eh) (isso|esse|este|ele)|o que ele (e|eh|diz|fala))\b/;
 const PERGUNTA_RE = /\b(qual|quais|quanto|quantos|quem|quando|onde|tem|existe|cita|menciona|fala)\b/;
@@ -21,7 +21,9 @@ export function acaoComAnexo(query, ctx = {}) {
   if (ctx.pendentes > 0 && (QUER_ENVIAR_RE.test(norm) || DESTINO_RE.test(norm))) return 'enviar';
   if (!ctx.anexos?.length) return null;
   if (!norm) return 'resumir';
-  if (PARECIDOS_RE.test(norm) && (REFERE_ARQUIVO.test(norm) || /\b(base|ja fizemos|algo assim)\b/.test(norm))) return 'parecidos';
+  if (PARECIDOS_RE.test(norm) && (REFERE_ARQUIVO.test(norm) || /\b(base|ja fizemos|ja fizeram|algo assim|nossos projetos|projetos nossos)\b/.test(norm))) return 'parecidos';
+  // CR-021: "compare a RFP com o que já fizemos", "comparar com o arquivo anexado": o arquivo vira o tema da busca.
+  if (/\bcompar\w*\b/.test(norm) && REFERE_ARQUIVO.test(norm) && !/\bp\d{3}\b/.test(norm)) return 'parecidos';
   if (RESUMIR_RE.test(norm)) return 'resumir';
   // Pergunta sobre um campo, sem citar a base nem um projeto: vale para o arquivo.
   const citaBase = /\b(base|projetos|outros projetos|p\d{3})\b/.test(norm);
@@ -41,9 +43,31 @@ Se os trechos não trazem a informação, use "achou": false e diga que o arquiv
 
 const contem = (texto, valor) => valor && normalize(texto).includes(normalize(valor));
 
-// Resumo do arquivo (o mais recente, ou todos se forem até 3).
+// Resumo dos arquivos anexados: os 3 mais recentes, um cartão por arquivo (CR-010: com dois arquivos, os dois são lidos).
 export async function resumirAnexos({ anexos, llm, user, pendentes = 0, podeCriar = false }) {
-  const alvo = anexos[anexos.length - 1];
+  const alvos = anexos.slice(-3);
+  const lidos = await Promise.all(alvos.map((alvo) => resumirUm(alvo, llm)));
+  const resposta = (lidos.length === 1
+    ? lidos[0].resposta
+    : `Li os ${lidos.length} arquivos:\n${lidos.map((l) => `• ${l.anexo.nome}: ${l.resposta}`).join('\n')}`)
+    + `\n\n${lidos.length > 1 ? 'Os arquivos ficam' : 'O arquivo fica'} só nesta conversa e não ${lidos.length > 1 ? 'entram' : 'entra'} na base. Posso responder perguntas sobre ${lidos.length > 1 ? 'eles' : 'ele'} ou buscar projetos parecidos.`;
+  const acoes = [
+    { acao: 'perguntar', rotulo: 'Buscar projetos parecidos', pergunta: `Tem algo parecido com ${lidos.length > 1 ? 'esses arquivos' : 'esse arquivo'} na base?`, icone: 'radar' },
+    { acao: 'focar', rotulo: `Perguntar algo sobre ${lidos.length > 1 ? 'os arquivos' : 'o arquivo'}`, icone: 'message' },
+    ...(pendentes > 0 ? [{ acao: 'enviar', rotulo: 'Enviar para um projeto', icone: 'upload' }] : []),
+    ...(pendentes > 0 && podeCriar ? [{ acao: 'criar', rotulo: 'Criar projeto com este arquivo', icone: 'plus' }] : []),
+  ];
+  const ultimo = lidos[lidos.length - 1];
+  return {
+    resposta,
+    dados: { acao: 'resumir', anexo: ultimo.anexo, resumo: ultimo.resumo, arquivos: lidos.map(({ anexo, resumo }) => ({ anexo, resumo })), acoes, outros: anexos.length - lidos.length },
+    semEvidencia: false,
+    ia: lidos.some((l) => l.ia) ? { provedor: llm.provider, fallback: false } : null,
+    usuario: user?.id,
+  };
+}
+
+async function resumirUm(alvo, llm) {
   const a = alvo.analise ?? {};
   const regras = {
     tipo: a.tipo, tema: a.titulo, cliente: a.cliente, segmento: a.segmento, tecnologias: a.tecnologias ?? [],
@@ -70,20 +94,7 @@ export async function resumirAnexos({ anexos, llm, user, pendentes = 0, podeCria
     ];
     resposta = `${partes[0]} ${partes[1]}${resumo.cliente ? `, do cliente ${resumo.cliente}` : ''}${resumo.tema ? `, sobre "${resumo.tema}"` : ''}.`;
   }
-  resposta += '\n\nO arquivo fica só nesta conversa e não entra na base. Posso responder perguntas sobre ele ou buscar projetos parecidos.';
-  const acoes = [
-    { acao: 'perguntar', rotulo: 'Buscar projetos parecidos', pergunta: 'Tem algo parecido com esse arquivo na base?', icone: 'radar' },
-    { acao: 'focar', rotulo: 'Perguntar algo sobre o arquivo', icone: 'message' },
-    ...(pendentes > 0 ? [{ acao: 'enviar', rotulo: 'Enviar para um projeto', icone: 'upload' }] : []),
-    ...(pendentes > 0 && podeCriar ? [{ acao: 'criar', rotulo: 'Criar projeto com este arquivo', icone: 'plus' }] : []),
-  ];
-  return {
-    resposta,
-    dados: { acao: 'resumir', anexo: { id: alvo.id, nome: alvo.nome, formato: alvo.formato, truncado: alvo.truncado }, resumo, acoes, outros: anexos.length - 1 },
-    semEvidencia: false,
-    ia: ia ? { provedor: llm.provider, fallback: false } : null,
-    usuario: user?.id,
-  };
+  return { resposta, resumo, ia: Boolean(ia), anexo: { id: alvo.id, nome: alvo.nome, formato: alvo.formato, truncado: alvo.truncado } };
 }
 
 // Pergunta sobre o conteúdo do arquivo: busca nos trechos (RAG efêmero) e responde com a frase literal como evidência.
